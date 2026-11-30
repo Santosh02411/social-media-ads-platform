@@ -2,7 +2,7 @@
   "name": "ads-saas-backend",
   "version": "1.0.0",
   "description": "Backend API for Unified Social Media Ads SaaS Platform",
-  "main": "src/index.js",
+  "main": "src/index.ts",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
@@ -13,17 +13,33 @@
     "setup:secrets": "node scripts/setup-secrets.mjs",
     "test:security": "node tests/security-smoke.mjs",
     "mock:platforms": "node scripts/mock-platforms.mjs",
-    "test:e2e": "node tests/phase2-e2e.mjs"
+    "test:e2e": "node tests/phase2-e2e.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test:unit",
+    "test:integration": "bash scripts/integration.sh",
+    "test:all": "npm run check && npm run test:integration"
   },
   "dependencies": {
-    "hono": "^4.0.0",
     "bcryptjs": "^2.4.3",
-    "uuid": "^9.0.1",
+    "hono": "^4.0.0",
     "zod": "^3.22.4"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20240208.0",
-    "wrangler": "^3.0.0",
-    "typescript": "^5.3.0"
+    "@cloudflare/workers-types": "^5.20261110.1",
+    "@eslint/js": "^10.0.1",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^22.20.5",
+    "eslint": "^10.14.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.10.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.2",
+    "vitest": "^3.2.7",
+    "wrangler": "^4.160.1"
   }
 }
