@@ -16,7 +16,7 @@
 
 | | Status |
 | --- | --- |
-| Our request shapes, headers, retries, idempotency, OAuth state handling, token storage, signed media URLs, metrics mapping | Tested end to end (`npm run test:e2e`) against `scripts/mock-platforms.mjs` |
+| Our request shapes, headers, retries, idempotency, OAuth state handling, token storage, signed media URLs, metrics mapping | Unit-tested with a faked `fetch` (`npm run test:unit`) and tested end to end (`npm run test:integration`) against `scripts/mock-platforms.mjs` |
 | Mock server rules | Written from the official docs (Meta Marketing API, Google Ads API REST, TikTok Business API v1.3), checking the required fields I found there |
 | **Real Meta / Google / TikTok accounts** | **Not tested.** The platforms may reject a payload the mock accepts (policy, required-field changes, account type). Expect some adjustments on first real runs. TikTok is the least certain (many required ad-group fields; location ids; identity) |
 | Claude API | Request shape follows the Messages API; tested against the mock only |

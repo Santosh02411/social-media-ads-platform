@@ -35,7 +35,7 @@ Create a `wrangler.toml` file (already included) and update with your values:
 
 ```toml
 name = "ads-saas-backend"
-main = "src/index.js"
+main = "src/index.ts"
 compatibility_date = "2024-04-01"
 
 # D1 Database
@@ -48,10 +48,6 @@ database_id = "your-database-id"
 [[kv_namespaces]]
 binding = "SESSIONS"
 id = "your-sessions-kv-id"
-
-[[kv_namespaces]]
-binding = "TOKENS"
-id = "your-tokens-kv-id"
 
 # R2 Storage
 [[r2_buckets]]
@@ -82,7 +78,7 @@ Secrets (`JWT_SECRET`, `ENCRYPTION_KEY`) are **never** put in `wrangler.toml`; s
 # Create database
 wrangler d1 create ads-saas-db
 
-# Note the database_id and update wrangler.toml
+# Optional: note the database_id and add it to wrangler.toml
 ```
 
 #### Create KV Namespaces
@@ -91,10 +87,9 @@ wrangler d1 create ads-saas-db
 # Create sessions KV
 wrangler kv:namespace create "SESSIONS"
 
-# Create tokens KV
-wrangler kv:namespace create "TOKENS"
-
-# Note the IDs and update wrangler.toml
+# Optional: note the IDs and add them to wrangler.toml.
+# With wrangler >= 4.45 you can skip these: the first `wrangler deploy` creates any missing
+# D1 / KV / R2 / Queue resource (automatic provisioning, beta).
 ```
 
 #### Create R2 Bucket
@@ -187,7 +182,7 @@ npm run build
 
 ### 3.1 Update CORS Settings
 
-In `backend/src/index.js`, update the CORS origins:
+Set `ALLOWED_ORIGINS` (see `backend/wrangler.toml`); `backend/src/index.ts` reads it for CORS and the CSRF origin check:
 
 ```javascript
 app.use('*', cors({
