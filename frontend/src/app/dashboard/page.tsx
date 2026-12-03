@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import {
   Bar,
@@ -14,7 +14,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import toast from 'react-hot-toast'
 import {
   ArrowPathIcon,
   CursorArrowRaysIcon,
@@ -25,7 +24,8 @@ import {
   ExclamationTriangleIcon,
 } from '@heroicons/react/24/outline'
 import DashboardLayout from '@/components/DashboardLayout'
-import api from '@/lib/api'
+import { useAnalytics, useOverview, useSyncAnalytics } from '@/lib/hooks'
+import { ErrorState } from '@/components/states'
 import {
   PLATFORM_LABELS,
   formatChange,
@@ -34,13 +34,12 @@ import {
   formatPercent,
   timeAgo,
 } from '@/lib/format'
-import type { AnalyticsSummary, StatusOverview } from '@/types'
 
 const RANGES = [7, 30, 90]
 
 function Delta({ change, days }: { change: number | null; days: number }) {
   const text = formatChange(change)
-  if (!text) return <span className="text-sm text-gray-400">No data for the previous {days} days</span>
+  if (!text) return <span className="text-sm text-gray-500">No data for the previous {days} days</span>
   return (
     <span className={`text-sm ${change! >= 0 ? 'text-green-600' : 'text-red-600'}`}>
       {text} <span className="text-gray-500">vs previous {days} days</span>
@@ -50,56 +49,48 @@ function Delta({ change, days }: { change: number | null; days: number }) {
 
 export default function DashboardPage() {
   const [days, setDays] = useState(7)
-  const [summary, setSummary] = useState<AnalyticsSummary | null>(null)
-  const [overview, setOverview] = useState<StatusOverview | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
+  const analytics = useAnalytics(days)
+  const overviewQuery = useOverview()
+  const sync = useSyncAnalytics()
 
-  const load = useCallback(async () => {
-    try {
-      const [analytics, status] = await Promise.all([
-        api.get(`/api/analytics/summary?days=${days}`),
-        api.get('/api/status/overview'),
-      ])
-      setSummary(analytics.data)
-      setOverview(status.data)
-    } catch (error) {
-      console.error('Failed to load dashboard:', error)
-    } finally {
-      setLoading(false)
-    }
-  }, [days])
-
-  useEffect(() => {
-    setLoading(true)
-    load()
-  }, [load])
-
-  // Ask the platforms for fresh numbers, then reload what the worker saved
-  const refresh = async () => {
-    setRefreshing(true)
-    try {
-      const { data } = await api.post('/api/analytics/sync')
-      if (data.queued === 0) {
-        toast('Nothing to sync yet: publish a campaign first.')
-      } else {
-        toast.success(`Syncing ${data.queued} campaign${data.queued === 1 ? '' : 's'} with the ad platforms…`)
-        setTimeout(load, 6000)
-      }
-    } finally {
-      setRefreshing(false)
-    }
-  }
+  const summary = analytics.data
+  const overview = overviewQuery.data
+  const loading = analytics.isLoading || overviewQuery.isLoading
+  const refreshing = sync.isPending
 
   const currency = summary?.currency || 'USD'
   const money = (n: number) => formatMoney(n, currency)
 
   const kpis = summary
     ? [
-        { name: 'Spend', value: money(summary.totals.spend), change: summary.changes.spend, icon: CurrencyDollarIcon, color: 'bg-yellow-500' },
-        { name: 'Impressions', value: formatNumber(summary.totals.impressions), change: summary.changes.impressions, icon: EyeIcon, color: 'bg-blue-500' },
-        { name: 'Clicks', value: formatNumber(summary.totals.clicks), change: summary.changes.clicks, icon: CursorArrowRaysIcon, color: 'bg-green-500' },
-        { name: 'CTR', value: formatPercent(summary.totals.ctr), change: summary.changes.ctr, icon: PercentBadgeIcon, color: 'bg-purple-500' },
+        {
+          name: 'Spend',
+          value: money(summary.totals.spend),
+          change: summary.changes.spend,
+          icon: CurrencyDollarIcon,
+          color: 'bg-yellow-500',
+        },
+        {
+          name: 'Impressions',
+          value: formatNumber(summary.totals.impressions),
+          change: summary.changes.impressions,
+          icon: EyeIcon,
+          color: 'bg-blue-500',
+        },
+        {
+          name: 'Clicks',
+          value: formatNumber(summary.totals.clicks),
+          change: summary.changes.clicks,
+          icon: CursorArrowRaysIcon,
+          color: 'bg-green-500',
+        },
+        {
+          name: 'CTR',
+          value: formatPercent(summary.totals.ctr),
+          change: summary.changes.ctr,
+          icon: PercentBadgeIcon,
+          color: 'bg-purple-500',
+        },
       ]
     : []
 
@@ -130,21 +121,28 @@ export default function DashboardPage() {
               Performance pulled from your ad platforms · last synced {timeAgo(summary?.lastSyncedAt)}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex rounded-md shadow-sm" role="group" aria-label="Date range">
               {RANGES.map((r) => (
                 <button
                   key={r}
                   onClick={() => setDays(r)}
                   className={`px-3 py-2 text-sm font-medium border first:rounded-l-md last:rounded-r-md -ml-px first:ml-0 ${
-                    days === r ? 'bg-primary-600 text-white border-primary-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                    days === r
+                      ? 'bg-primary-600 text-white border-primary-600'
+                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
                   }`}
                 >
                   {r}d
                 </button>
               ))}
             </div>
-            <button onClick={refresh} disabled={refreshing} className="btn-outline" title="Fetch the latest numbers from the platforms">
+            <button
+              onClick={() => sync.mutate()}
+              disabled={refreshing}
+              className="btn-outline"
+              title="Fetch the latest numbers from the platforms"
+            >
               <ArrowPathIcon className={`h-5 w-5 mr-2 ${refreshing ? 'animate-spin' : ''}`} />
               Sync
             </button>
@@ -155,19 +153,31 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {analytics.isError && (
+          <div className="mb-6">
+            <ErrorState
+              message="Could not load your performance numbers."
+              onRetry={() => analytics.refetch()}
+            />
+          </div>
+        )}
+
         {failedJobs > 0 && (
           <div className="mb-6 rounded-md bg-red-50 p-4 flex items-start">
             <ExclamationTriangleIcon className="h-5 w-5 text-red-500 mt-0.5 mr-3" />
             <p className="text-sm text-red-800">
               {failedJobs} publishing {failedJobs === 1 ? 'job has' : 'jobs have'} failed.{' '}
-              <Link href="/status" className="font-medium underline">See why and retry</Link>
+              <Link href="/status" className="font-medium underline">
+                See why and retry
+              </Link>
             </p>
           </div>
         )}
 
         {summary?.mixedCurrencies && (
           <div className="mb-6 rounded-md bg-yellow-50 p-4 text-sm text-yellow-800">
-            Your ad accounts use different currencies. Spend totals add the raw amounts together, so treat them as approximate.
+            Your ad accounts use different currencies. Spend totals add the raw amounts together, so treat
+            them as approximate.
           </div>
         )}
 
@@ -183,11 +193,17 @@ export default function DashboardPage() {
                   </div>
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">{kpi.name}</p>
-                    <p className="text-2xl font-semibold text-gray-900">{summary?.hasData ? kpi.value : '–'}</p>
+                    <p className="text-2xl font-semibold text-gray-900">
+                      {summary?.hasData ? kpi.value : '–'}
+                    </p>
                   </div>
                 </div>
                 <div className="mt-4">
-                  {summary?.hasData ? <Delta change={kpi.change} days={days} /> : <span className="text-sm text-gray-400">No data yet</span>}
+                  {summary?.hasData ? (
+                    <Delta change={kpi.change} days={days} />
+                  ) : (
+                    <span className="text-sm text-gray-500">No data yet</span>
+                  )}
                 </div>
               </div>
             )
@@ -198,12 +214,16 @@ export default function DashboardPage() {
           <div className="bg-white rounded-lg shadow p-10 text-center mb-8">
             <h2 className="text-lg font-semibold text-gray-900">No performance data yet</h2>
             <p className="mt-2 text-gray-600 max-w-xl mx-auto">
-              Numbers appear here after a campaign is published, activated and has delivered impressions. They come straight from
-              Facebook, Instagram, Google Ads and TikTok, nothing is estimated.
+              Numbers appear here after a campaign is published, activated and has delivered impressions. They
+              come straight from Facebook, Instagram, Google Ads and TikTok, nothing is estimated.
             </p>
             <div className="mt-6 flex justify-center gap-3">
-              <Link href="/integrations" className="btn-outline">Connect a platform</Link>
-              <Link href="/campaigns" className="btn-primary">Go to campaigns</Link>
+              <Link href="/integrations" className="btn-outline">
+                Connect a platform
+              </Link>
+              <Link href="/campaigns" className="btn-primary">
+                Go to campaigns
+              </Link>
             </div>
           </div>
         ) : (
@@ -217,10 +237,30 @@ export default function DashboardPage() {
                     <XAxis dataKey="date" tickFormatter={(d: string) => d.slice(5)} fontSize={12} />
                     <YAxis yAxisId="spend" fontSize={12} tickFormatter={(v: number) => money(v)} width={70} />
                     <YAxis yAxisId="clicks" orientation="right" fontSize={12} width={50} />
-                    <Tooltip formatter={(value: number, name: string) => (name === 'Spend' ? money(value) : formatNumber(value))} />
+                    <Tooltip
+                      formatter={(value: number, name: string) =>
+                        name === 'Spend' ? money(value) : formatNumber(value)
+                      }
+                    />
                     <Legend />
-                    <Line yAxisId="spend" type="monotone" dataKey="spend" name="Spend" stroke="#2563eb" strokeWidth={2} dot={false} />
-                    <Line yAxisId="clicks" type="monotone" dataKey="clicks" name="Clicks" stroke="#16a34a" strokeWidth={2} dot={false} />
+                    <Line
+                      yAxisId="spend"
+                      type="monotone"
+                      dataKey="spend"
+                      name="Spend"
+                      stroke="#2563eb"
+                      strokeWidth={2}
+                      dot={false}
+                    />
+                    <Line
+                      yAxisId="clicks"
+                      type="monotone"
+                      dataKey="clicks"
+                      name="Clicks"
+                      stroke="#16a34a"
+                      strokeWidth={2}
+                      dot={false}
+                    />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -231,7 +271,12 @@ export default function DashboardPage() {
                 <h2 className="text-lg font-semibold text-gray-900 mb-4">Spend by platform</h2>
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={summary.byPlatform.map((p) => ({ ...p, name: PLATFORM_LABELS[p.platform] || p.platform }))}>
+                    <BarChart
+                      data={summary.byPlatform.map((p) => ({
+                        ...p,
+                        name: PLATFORM_LABELS[p.platform] || p.platform,
+                      }))}
+                    >
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="name" fontSize={12} />
                       <YAxis fontSize={12} tickFormatter={(v: number) => money(v)} width={70} />
@@ -259,7 +304,9 @@ export default function DashboardPage() {
                         <td className="py-2 text-gray-900 truncate max-w-[12rem]">{c.title}</td>
                         <td className="py-2 text-right">{money(c.spend)}</td>
                         <td className="py-2 text-right">{formatNumber(c.clicks)}</td>
-                        <td className="py-2 text-right">{c.impressions ? formatPercent((c.clicks / c.impressions) * 100) : '–'}</td>
+                        <td className="py-2 text-right">
+                          {c.impressions ? formatPercent((c.clicks / c.impressions) * 100) : '–'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -271,20 +318,37 @@ export default function DashboardPage() {
 
         {/* Account state */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-8">
-          <Link href="/campaigns" className="bg-white p-5 rounded-lg shadow hover:shadow-md transition-shadow">
+          <Link
+            href="/campaigns"
+            className="bg-white p-5 rounded-lg shadow hover:shadow-md transition-shadow"
+          >
             <p className="text-sm text-gray-600">Active campaigns</p>
-            <p className="text-2xl font-semibold text-gray-900">{overview?.campaigns.active_campaigns || 0}</p>
-            <p className="text-xs text-gray-500 mt-1">{overview?.campaigns.draft_campaigns || 0} drafts · {overview?.campaigns.paused_campaigns || 0} paused</p>
+            <p className="text-2xl font-semibold text-gray-900">
+              {overview?.campaigns.active_campaigns || 0}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              {overview?.campaigns.draft_campaigns || 0} drafts · {overview?.campaigns.paused_campaigns || 0}{' '}
+              paused
+            </p>
           </Link>
-          <Link href="/integrations" className="bg-white p-5 rounded-lg shadow hover:shadow-md transition-shadow">
+          <Link
+            href="/integrations"
+            className="bg-white p-5 rounded-lg shadow hover:shadow-md transition-shadow"
+          >
             <p className="text-sm text-gray-600">Connected platforms</p>
-            <p className="text-2xl font-semibold text-gray-900">{overview?.platforms.connected_platforms || 0}</p>
-            <p className="text-xs text-gray-500 mt-1">{overview?.platforms.total_platforms || 0} added in total</p>
+            <p className="text-2xl font-semibold text-gray-900">
+              {overview?.platforms.connected_platforms || 0}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              {overview?.platforms.total_platforms || 0} added in total
+            </p>
           </Link>
           <Link href="/status" className="bg-white p-5 rounded-lg shadow hover:shadow-md transition-shadow">
             <p className="text-sm text-gray-600">Publishing jobs</p>
             <p className="text-2xl font-semibold text-gray-900">{overview?.jobs.success_jobs || 0} done</p>
-            <p className="text-xs text-gray-500 mt-1">{overview?.jobs.pending_jobs || 0} waiting · {failedJobs} failed</p>
+            <p className="text-xs text-gray-500 mt-1">
+              {overview?.jobs.pending_jobs || 0} waiting · {failedJobs} failed
+            </p>
           </Link>
         </div>
 
@@ -300,7 +364,9 @@ export default function DashboardPage() {
             {(overview?.recentActivity || []).map((log, i) => (
               <li key={i} className="px-6 py-3 flex items-center justify-between text-sm">
                 <span className="flex items-center">
-                  <span className={`h-2 w-2 rounded-full mr-3 ${log.level === 'error' ? 'bg-red-500' : log.level === 'warn' ? 'bg-yellow-500' : 'bg-green-500'}`} />
+                  <span
+                    className={`h-2 w-2 rounded-full mr-3 ${log.level === 'error' ? 'bg-red-500' : log.level === 'warn' ? 'bg-yellow-500' : 'bg-green-500'}`}
+                  />
                   <span className="text-gray-900">{log.message}</span>
                 </span>
                 <span className="text-gray-500">{timeAgo(log.created_at)}</span>
