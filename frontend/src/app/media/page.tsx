@@ -1,201 +1,174 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import DashboardLayout from '@/components/DashboardLayout'
-import api from '@/lib/api'
-import toast from 'react-hot-toast'
-import { API_URL } from '@/lib/format'
-import type { Media } from '@/types'
+import { useRef, useState } from 'react'
 import {
+  ArrowTopRightOnSquareIcon,
+  ArrowUpTrayIcon,
   PhotoIcon,
   PlusIcon,
   TrashIcon,
-  EyeIcon,
-  ArrowUpTrayIcon
 } from '@heroicons/react/24/outline'
+import DashboardLayout from '@/components/DashboardLayout'
+import { useConfirm } from '@/components/ConfirmProvider'
+import { EmptyState, ErrorState, SkeletonList } from '@/components/states'
+import { useDeleteMedia, useMediaLibrary, useUploadMedia } from '@/lib/hooks'
+import { API_URL, formatBytes } from '@/lib/format'
+import type { Media } from '@/types'
+
+function Preview({ item }: { item: Media }) {
+  const src = `${API_URL}${item.url}`
+  if (item.mime_type.startsWith('video/'))
+    return <video src={src} className="h-48 w-full object-cover" controls preload="metadata" />
+  if (item.mime_type.startsWith('image/'))
+    return <img src={src} alt={item.original_name} className="h-48 w-full object-cover" />
+  return (
+    <div className="flex h-48 w-full items-center justify-center text-sm text-gray-500">{item.mime_type}</div>
+  )
+}
 
 export default function MediaPage() {
-  const [media, setMedia] = useState<Media[]>([])
-  const [loading, setLoading] = useState(true)
-  const [uploading, setUploading] = useState(false)
+  const confirm = useConfirm()
+  const library = useMediaLibrary()
+  const upload = useUploadMedia()
+  const remove = useDeleteMedia()
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    fetchMedia()
-  }, [])
+  const items = library.data?.pages.flatMap((page) => page.media) ?? []
+  const total = library.data?.pages[0]?.pagination.total ?? 0
 
-  const fetchMedia = async () => {
-    try {
-      const response = await api.get('/api/media')
-      setMedia(response.data.media || [])
-    } catch (error) {
-      console.error('Failed to fetch media:', error)
-    } finally {
-      setLoading(false)
-    }
+  const handleUpload = () => {
+    if (!selectedFile) return
+    upload.mutate(selectedFile, {
+      onSuccess: () => {
+        setSelectedFile(null)
+        if (inputRef.current) inputRef.current.value = ''
+      },
+    })
   }
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      setSelectedFile(file)
-    }
-  }
-
-  const handleUpload = async () => {
-    if (!selectedFile) {
-      toast.error('Please select a file to upload')
-      return
-    }
-
-    setUploading(true)
-
-    try {
-      // Real multipart upload: the file goes to private storage (R2) through the API
-      const formData = new FormData()
-      formData.append('file', selectedFile)
-      const response = await api.post('/api/media', formData)
-
-      const newMedia = response.data.media
-      setMedia(prev => [newMedia, ...prev])
-      setSelectedFile(null)
-      
-      // Reset file input
-      const fileInput = document.getElementById('file-upload') as HTMLInputElement
-      if (fileInput) fileInput.value = ''
-      
-      toast.success('Media uploaded successfully!')
-    } catch (error: any) {
-      console.error('Failed to upload media:', error)
-      toast.error(error.response?.data?.error || 'Failed to upload media')
-    } finally {
-      setUploading(false)
-    }
-  }
-
-  const handleDelete = async (mediaId: string) => {
-    if (!confirm('Are you sure you want to delete this media file?')) return
-
-    try {
-      await api.delete(`/api/media/${mediaId}`)
-      setMedia(prev => prev.filter(m => m.id !== mediaId))
-      toast.success('Media deleted successfully!')
-    } catch (error: any) {
-      console.error('Failed to delete media:', error)
-      toast.error(error.response?.data?.error || 'Failed to delete media')
-    }
+  async function handleDelete(item: Media) {
+    const ok = await confirm({
+      title: `Delete "${item.original_name}"?`,
+      description: 'The file is removed from storage. Campaigns that use it will no longer have it attached.',
+      confirmLabel: 'Delete',
+      danger: true,
+    })
+    if (ok) remove.mutate(item.id)
   }
 
   return (
     <DashboardLayout>
-      <div className="px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
+      <div className="px-4 py-8 sm:px-6 lg:px-8">
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900">Media Library</h1>
-          <p className="mt-2 text-gray-600">Manage your images, videos, and other media assets for campaigns.</p>
+          <p className="mt-2 text-gray-600">
+            Manage your images, videos, and other media assets for campaigns.
+          </p>
         </div>
 
-        {/* Upload Section */}
-        <div className="bg-white p-6 rounded-lg shadow mb-8">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Upload Media</h2>
-          
-          <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center">
-            <ArrowUpTrayIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
-            
+        <div className="mb-8 rounded-lg bg-white p-6 shadow">
+          <h2 className="mb-4 text-lg font-semibold text-gray-900">Upload Media</h2>
+          <div className="rounded-lg border-2 border-dashed border-gray-300 p-6 text-center">
+            <ArrowUpTrayIcon className="mx-auto mb-4 h-12 w-12 text-gray-500" aria-hidden="true" />
             <div className="space-y-4">
               <div>
-                <label htmlFor="file-upload" className="cursor-pointer">
+                {/* Disabled while uploading: picking another file mid-upload used to get the selection wiped */}
+                <label
+                  htmlFor="file-upload"
+                  className={upload.isPending ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
+                >
                   <span className="btn-primary inline-flex items-center">
-                    <PlusIcon className="h-5 w-5 mr-2" />
+                    <PlusIcon className="mr-2 h-5 w-5" aria-hidden="true" />
                     Select File
                   </span>
                   <input
                     id="file-upload"
+                    ref={inputRef}
                     type="file"
                     className="hidden"
                     accept="image/*,video/*"
-                    onChange={handleFileSelect}
+                    disabled={upload.isPending}
+                    onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
                   />
                 </label>
               </div>
-              
+
               {selectedFile && (
-                <div className="bg-gray-50 rounded-lg p-4">
+                <div className="rounded-lg bg-gray-50 p-4">
                   <p className="text-sm text-gray-600">
                     Selected: <span className="font-medium">{selectedFile.name}</span>
                   </p>
-                  <p className="text-xs text-gray-500">
-                    Size: {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
-                  </p>
+                  <p className="text-xs text-gray-500">Size: {formatBytes(selectedFile.size)}</p>
                 </div>
               )}
-              
+
               <button
                 onClick={handleUpload}
-                disabled={!selectedFile || uploading}
-                className="btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!selectedFile || upload.isPending}
+                className="btn-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {uploading ? 'Uploading...' : 'Upload Media'}
+                {upload.isPending ? 'Uploading...' : 'Upload Media'}
               </button>
             </div>
           </div>
         </div>
 
-        {/* Media Grid */}
-        <div className="bg-white p-6 rounded-lg shadow">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Media Files</h2>
-          
-          {loading ? (
-            <div className="text-center py-8">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
-              <p className="mt-4 text-gray-600">Loading media...</p>
-            </div>
-          ) : media.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              {media.map((item) => (
-                <div key={item.id} className="border rounded-lg overflow-hidden">
-                  <div className="aspect-w-16 aspect-h-9 bg-gray-100">
-                    {item.mime_type.startsWith('video/') ? (
-                      <video src={`${API_URL}${item.url}`} className="w-full h-48 object-cover" controls preload="metadata" />
-                    ) : item.mime_type.startsWith('image/') ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={`${API_URL}${item.url}`} alt={item.original_name} className="w-full h-48 object-cover" />
-                    ) : (
-                      <div className="w-full h-48 flex items-center justify-center text-sm text-gray-500">{item.mime_type}</div>
-                    )}
-                  </div>
-                  
+        <div className="rounded-lg bg-white p-6 shadow">
+          <h2 className="mb-4 text-lg font-semibold text-gray-900">Media Files</h2>
+
+          {library.isLoading ? (
+            <SkeletonList rows={2} height="h-48" />
+          ) : library.isError ? (
+            <ErrorState message="Could not load your media." onRetry={() => library.refetch()} />
+          ) : items.length === 0 ? (
+            <EmptyState
+              icon={PhotoIcon}
+              title="No media files yet"
+              description="Upload an image or a video to use it in your campaigns."
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+              {items.map((item) => (
+                <div key={item.id} className="overflow-hidden rounded-lg border">
+                  <Preview item={item} />
                   <div className="p-4">
-                    <h3 className="font-medium text-gray-900 truncate">{item.original_name}</h3>
-                    <p className="text-sm text-gray-500">
-                      {(item.size / 1024 / 1024).toFixed(2)} MB
-                    </p>
-                    
+                    <h3 className="truncate font-medium text-gray-900">{item.original_name}</h3>
+                    <p className="text-sm text-gray-500">{formatBytes(item.size)}</p>
                     <div className="mt-4 flex items-center justify-between">
-                      <button
+                      <a
+                        href={`${API_URL}${item.url}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="p-2 text-gray-600 hover:text-gray-900"
-                        title="View"
+                        title="Open in a new tab"
+                        aria-label={`Open ${item.original_name} in a new tab`}
                       >
-                        <EyeIcon className="h-5 w-5" />
-                      </button>
-                      
+                        <ArrowTopRightOnSquareIcon className="h-5 w-5" aria-hidden="true" />
+                      </a>
                       <button
-                        onClick={() => handleDelete(item.id)}
+                        onClick={() => handleDelete(item)}
                         className="p-2 text-red-600 hover:text-red-800"
                         title="Delete"
+                        aria-label={`Delete ${item.original_name}`}
                       >
-                        <TrashIcon className="h-5 w-5" />
+                        <TrashIcon className="h-5 w-5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
                 </div>
               ))}
-            </div>
-          ) : (
-            <div className="text-center py-8">
-              <PhotoIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
-              <p className="text-gray-500 mb-4">No media files found.</p>
-              <p className="text-sm text-gray-400">Upload your first media file to get started.</p>
+              {library.hasNextPage && (
+                <div className="col-span-full flex justify-center pt-2">
+                  <button
+                    className="btn-outline"
+                    disabled={library.isFetchingNextPage}
+                    onClick={() => library.fetchNextPage()}
+                  >
+                    {library.isFetchingNextPage ? 'Loading…' : `Load more (${items.length} of ${total})`}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
