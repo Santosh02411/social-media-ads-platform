@@ -45,7 +45,7 @@ wrangler auth login
 # Create database
 wrangler d1 create ads-saas-db
 
-# Note the database_id and update backend/wrangler.toml
+# Optional: note the database_id and add it to backend/wrangler.toml (see the note below about automatic provisioning)
 ```
 
 #### Create KV Namespaces
@@ -53,10 +53,9 @@ wrangler d1 create ads-saas-db
 # Create sessions KV
 wrangler kv:namespace create "SESSIONS"
 
-# Create tokens KV
-wrangler kv:namespace create "TOKENS"
-
-# Note the IDs and update backend/wrangler.toml
+# Optional: note the IDs and add them to backend/wrangler.toml.
+# With wrangler >= 4.45 you can skip all of these create commands: the first `wrangler deploy`
+# creates any missing D1 / KV / R2 / Queue resource for you (automatic provisioning, beta).
 ```
 
 #### Create R2 Bucket
@@ -76,7 +75,7 @@ Update `backend/wrangler.toml` with your Cloudflare resource IDs:
 
 ```toml
 name = "ads-saas-backend"
-main = "src/index.js"
+main = "src/index.ts"
 compatibility_date = "2024-04-01"
 
 # D1 Database
@@ -89,10 +88,6 @@ database_id = "your-database-id-here"
 [[kv_namespaces]]
 binding = "SESSIONS"
 id = "your-sessions-kv-id-here"
-
-[[kv_namespaces]]
-binding = "TOKENS"
-id = "your-tokens-kv-id-here"
 
 # R2 Storage
 [[r2_buckets]]
@@ -347,7 +342,7 @@ wrangler d1 migrations apply ads-saas-db --local
 ```
 
 #### 3. CORS errors
-Update CORS configuration in `backend/src/index.js`:
+Set `ALLOWED_ORIGINS` in `backend/wrangler.toml` (CORS and the CSRF origin check both read it). The code lives in `backend/src/index.ts`:
 ```javascript
 app.use('*', cors({
   origin: ['http://localhost:3000'], // Add your frontend URL

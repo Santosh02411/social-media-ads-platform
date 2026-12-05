@@ -1,14 +1,36 @@
 # Unified Social Media Ads SaaS Platform
 
-A production-ready MVP for managing social media advertising campaigns across multiple platforms.
+Create an ad once, publish it to **Facebook, Instagram, Google Ads and TikTok**, control it from one place and read the real results.
+
+## Try it in two minutes (sandbox, no ad accounts needed)
+
+```bash
+git clone <this repo> && cd Ads-SaaS-Platform
+npm run dev        # installs, generates local secrets, starts the mock platforms + API + web app
+```
+
+Open <http://localhost:3000>, sign up, click **Connect** on the Integrations page, upload an image and a video, write
+copy with AI, and publish. The platforms and the Claude API are answered by a local mock (a yellow *Sandbox mode*
+banner says so), so nothing reaches a real ad account. `Ctrl-C` stops everything. Details of what is and is not
+verified against the real platforms: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
+## Screenshots
+
+*Captured by the browser test suite against the sandbox, so the numbers come from the mock platforms.*
+
+| | |
+| --- | --- |
+| ![Dashboard](docs/screenshots/dashboard.png) **Dashboard**: synced impressions, clicks, spend and CTR | ![Campaigns](docs/screenshots/campaigns.png) **Campaigns**: per-platform status, activate/pause |
+| ![New campaign](docs/screenshots/new-campaign.png) **New campaign**: AI-written copy, targeting, media | ![Integrations](docs/screenshots/integrations.png) **Integrations**: one-click OAuth or manual credentials |
+| ![Media](docs/screenshots/media.png) **Media library** | ![Mobile](docs/screenshots/campaigns-mobile.png) **Mobile** layout |
 
 ## Architecture
 
-- **Frontend**: Next.js 14 (App Router) + Tailwind CSS + TypeScript
-- **Backend**: Cloudflare Workers + Hono framework
+- **Frontend**: Next.js 14 (App Router) + Tailwind CSS + TypeScript, data via TanStack Query
+- **Backend**: Cloudflare Workers + Hono framework, written in strict TypeScript
 - **Database**: Cloudflare D1 (SQLite)
 - **Storage**: Cloudflare R2 (media files)
-- **Cache**: Cloudflare KV (sessions + tokens)
+- **Cache**: Cloudflare KV (sessions, OAuth state, rate-limit counters)
 - **Queues**: Cloudflare Queues (async job processing)
 - **Jobs**: Cloudflare Queues (publishing, retries) + Cron Triggers (metrics sync)
 
@@ -36,14 +58,18 @@ A production-ready MVP for managing social media advertising campaigns across mu
 ```
 ads-saas-platform/
 ├── backend/                 # Cloudflare Workers + Hono
-│   └── src/
-│       ├── adapters/        # Facebook, Instagram, Google, TikTok API clients
-│       ├── middleware/      # Auth and validation
-│       ├── models/          # Data models
-│       ├── routes/          # API endpoints
-│       ├── services/        # OAuth, AI copy, metrics sync
-│       ├── utils/           # Helper functions
-│       └── workers/         # Queue processors
+│   ├── src/
+│   │   ├── adapters/        # Facebook, Instagram, Google, TikTok API clients
+│   │   ├── middleware/      # Auth, CSRF, rate limit, validation, error handler
+│   │   ├── models/          # D1 data access
+│   │   ├── routes/          # API endpoints
+│   │   ├── services/        # OAuth, AI copy, metrics sync
+│   │   ├── utils/           # Crypto, sessions, errors, list queries
+│   │   ├── validation/      # Zod schemas
+│   │   └── workers/         # Queue processor
+│   ├── tests/unit/          # Vitest unit tests (no servers needed)
+│   ├── tests/*.mjs          # Integration suites (real Worker + mock platforms)
+│   └── scripts/             # Mock platform server, secrets setup, integration runner
 ├── frontend/                # Next.js application
 │   └── src/
 │       ├── app/            # App Router pages
@@ -55,14 +81,14 @@ ads-saas-platform/
 ├── database/
 │   └── migrations/         # D1 database migrations
 ├── docs/                   # Documentation
-└── scripts/               # Deployment and utility scripts
+└── .github/workflows/     # CI
 ```
 
 ## Getting Started
 
 ### Prerequisites
 
-- **Node.js**: Version 18 or higher
+- **Node.js**: Version 22 or higher (wrangler 4 needs 20+; CI uses 22)
 - **Cloudflare CLI (Wrangler)**: Installed globally (`npm install -g wrangler`)
 - **Git**: For version control
 
@@ -89,10 +115,10 @@ ads-saas-platform/
 ### Configuration
 
 #### 1. Backend (Cloudflare)
-Update `backend/wrangler.toml` with your Cloudflare resource IDs. You'll need to create:
-- A D1 database: `wrangler d1 create ads-saas-db`
-- KV namespaces: `wrangler kv:namespace create "SESSIONS"` and `wrangler kv:namespace create "TOKENS"`
-- An R2 bucket: `wrangler r2 bucket create ads-saas-media`
+Nothing to create by hand: `wrangler dev` makes local D1/KV/R2/Queue resources, and the first
+`wrangler deploy` (wrangler 4.45+, automatic provisioning, currently beta) creates the real ones
+and links them. If you prefer to create them yourself (`wrangler d1 create`, `wrangler kv namespace create`,
+`wrangler r2 bucket create`), put the IDs in `backend/wrangler.toml`.
 
 Generate the local secrets (writes the git-ignored `backend/.dev.vars`):
 ```bash
@@ -141,15 +167,13 @@ You can perform a quick health check on the backend:
 curl http://localhost:8787/health
 ```
 
-Two test suites run against the local backend plus the mock platform server. Use a fresh local database for each run, since they exercise the rate limiters:
+Tests come in three layers (see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)); from the repo root:
+
 ```bash
-cd backend
-npm run setup:secrets -- --sandbox
-rm -rf .wrangler && npm run db:local   # fresh local D1 + KV
-npm run mock:platforms                 # terminal 1
-npm run dev                            # terminal 2
-npm run test:security                  # terminal 3: 63 checks (auth, CSRF, encryption, rate limits)
-npm run test:e2e                       # terminal 3 (fresh DB again): 86 checks (OAuth, AI, publishing, retries, metrics)
+npm run check              # lint + format + strict types, backend AND frontend, plus 176 unit tests (seconds)
+npm run test:integration   # 184 checks against the real Worker and the mock platforms, fresh database per suite
+npm run test:browser       # 18 steps in a real browser: sign-up, OAuth, upload, AI, publish, metrics, accessibility
+npm run test:all           # everything (what CI runs)
 ```
 
 ## Deployment

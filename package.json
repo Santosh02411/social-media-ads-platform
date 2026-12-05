@@ -1,0 +1,13 @@
+{
+  "name": "ads-saas-platform",
+  "private": true,
+  "description": "Shortcuts for the whole repo. Each part still has its own package.json (backend/, frontend/).",
+  "scripts": {
+    "dev": "bash scripts/dev.sh",
+    "install:all": "npm ci --prefix backend && npm ci --prefix frontend",
+    "check": "npm run check --prefix backend && npm run check --prefix frontend",
+    "test:integration": "npm run test:integration --prefix backend",
+    "test:browser": "npm run test:e2e --prefix frontend",
+    "test:all": "npm run check && npm run test:integration && npm run test:browser"
+  }
+}
