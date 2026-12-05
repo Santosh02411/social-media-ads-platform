@@ -1,202 +1,159 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter, usePathname } from 'next/navigation'
-import { authService } from '@/lib/auth'
-import type { User, NavItem } from '@/types'
+import { usePathname, useRouter } from 'next/navigation'
 import {
+  ArrowRightOnRectangleIcon,
+  Bars3Icon,
+  ChartBarIcon,
+  CogIcon,
+  CubeIcon,
   HomeIcon,
   MegaphoneIcon,
   PhotoIcon,
-  CogIcon,
-  ChartBarIcon,
-  ArrowRightOnRectangleIcon,
-  Bars3Icon,
   XMarkIcon,
-  CubeIcon,
-  BellIcon
 } from '@heroicons/react/24/outline'
+import { useLogout, useMe } from '@/lib/hooks'
+import { FullPageSpinner } from './states'
 
-interface DashboardLayoutProps {
-  children: React.ReactNode
-}
+const NAVIGATION = [
+  { name: 'Dashboard', href: '/dashboard', icon: HomeIcon, match: (p: string) => p === '/dashboard' },
+  {
+    name: 'Campaigns',
+    href: '/campaigns',
+    icon: MegaphoneIcon,
+    match: (p: string) => p.startsWith('/campaigns'),
+  },
+  { name: 'Media', href: '/media', icon: PhotoIcon, match: (p: string) => p === '/media' },
+  { name: 'Integrations', href: '/integrations', icon: CogIcon, match: (p: string) => p === '/integrations' },
+  { name: 'Status', href: '/status', icon: ChartBarIcon, match: (p: string) => p === '/status' },
+]
 
-export default function DashboardLayout({ children }: DashboardLayoutProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [user, setUser] = useState<User | null>(null)
-  const router = useRouter()
+function SidebarContent({
+  email,
+  onNavigate,
+  onSignOut,
+}: {
+  email: string
+  onNavigate?: () => void
+  onSignOut: () => void
+}) {
   const pathname = usePathname()
 
+  return (
+    <div className="flex min-h-0 flex-1 flex-col border-r border-gray-200 bg-white">
+      <div className="flex-1 overflow-y-auto pb-4 pt-5">
+        <div className="flex items-center px-4">
+          <CubeIcon className="h-8 w-8 text-primary-600" aria-hidden="true" />
+          <span className="ml-2 text-xl font-bold text-gray-900">Ads SaaS</span>
+        </div>
+        <nav aria-label="Main" className="mt-8 space-y-1 px-2">
+          {NAVIGATION.map(({ name, href, icon: Icon, match }) => {
+            const current = match(pathname)
+            return (
+              <Link
+                key={name}
+                href={href}
+                onClick={onNavigate}
+                aria-current={current ? 'page' : undefined}
+                className={`group flex items-center rounded-md px-2 py-2 text-sm font-medium ${
+                  current
+                    ? 'bg-primary-100 text-primary-900'
+                    : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                }`}
+              >
+                <Icon className="mr-3 h-5 w-5 flex-shrink-0" aria-hidden="true" />
+                {name}
+              </Link>
+            )
+          })}
+        </nav>
+      </div>
+      <div className="flex-shrink-0 border-t border-gray-200 p-4">
+        <p className="truncate text-sm font-medium text-gray-700" title={email}>
+          {email}
+        </p>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="mt-1 flex items-center text-xs font-medium text-gray-500 hover:text-gray-700"
+        >
+          <ArrowRightOnRectangleIcon className="mr-1 h-3 w-3" aria-hidden="true" />
+          Sign out
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Shell for every signed-in page. It is also the single auth guard: it asks the API who is signed in
+ * (the session cookie is httpOnly, so the browser cannot tell by itself) and sends visitors to /login.
+ */
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { data: user, isLoading } = useMe()
+  const logout = useLogout()
+
   useEffect(() => {
-    let cancelled = false
-    authService.getCurrentUser().then((currentUser) => {
-      if (cancelled) return
-      if (currentUser) {
-        setUser(currentUser)
-      } else {
-        router.push('/login')
-      }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [router])
+    if (!isLoading && !user) router.replace('/login')
+  }, [isLoading, user, router])
 
-  const handleLogout = async () => {
-    try {
-      await authService.logout()
-      router.push('/login')
-    } catch (error) {
-      console.error('Logout failed:', error)
-    }
-  }
+  // Close the mobile menu on navigation and with Escape
+  useEffect(() => setMenuOpen(false), [pathname])
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [menuOpen])
 
-  const navigation: NavItem[] = [
-    { name: 'Dashboard', href: '/dashboard', icon: HomeIcon, current: pathname === '/dashboard' },
-    { name: 'Campaigns', href: '/campaigns', icon: MegaphoneIcon, current: pathname.startsWith('/campaigns') },
-    { name: 'Media', href: '/media', icon: PhotoIcon, current: pathname === '/media' },
-    { name: 'Integrations', href: '/integrations', icon: CogIcon, current: pathname === '/integrations' },
-    { name: 'Status', href: '/status', icon: ChartBarIcon, current: pathname === '/status' },
-  ]
+  if (isLoading || !user) return <FullPageSpinner />
+
+  const signOut = () => logout.mutate(undefined, { onSettled: () => router.replace('/login') })
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* Mobile sidebar */}
-      <div className={`fixed inset-0 z-50 lg:hidden ${sidebarOpen ? '' : 'hidden'}`}>
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-75" onClick={() => setSidebarOpen(false)} />
-        <div className="relative flex-1 flex flex-col max-w-xs w-full bg-white">
-          <div className="absolute top-0 right-0 -mr-12 pt-2">
+      {menuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <div className="fixed inset-0 bg-gray-600/75" onClick={() => setMenuOpen(false)} />
+          <div className="relative flex h-full w-full max-w-xs flex-col">
             <button
               type="button"
-              className="ml-1 flex items-center justify-center h-10 w-10 rounded-full focus:outline-none focus:ring-2 focus:ring-inset focus:ring-white"
-              onClick={() => setSidebarOpen(false)}
+              aria-label="Close menu"
+              className="absolute right-0 top-0 -mr-12 mt-2 flex h-10 w-10 items-center justify-center rounded-full focus:outline-none focus:ring-2 focus:ring-white"
+              onClick={() => setMenuOpen(false)}
             >
-              <span className="sr-only">Close sidebar</span>
               <XMarkIcon className="h-6 w-6 text-white" aria-hidden="true" />
             </button>
-          </div>
-          <div className="flex-1 h-0 pt-5 pb-4 overflow-y-auto">
-            <div className="flex-shrink-0 flex items-center px-4">
-              <CubeIcon className="h-8 w-8 text-primary-600" />
-              <span className="ml-2 text-xl font-bold text-gray-900">Ads SaaS</span>
-            </div>
-            <nav className="mt-8 px-2 space-y-1">
-              {navigation.map((item) => {
-                const Icon = item.icon
-                return (
-                  <Link
-                    key={item.name}
-                    href={item.href}
-                    className={`group flex items-center px-2 py-2 text-sm font-medium rounded-md ${
-                      item.current
-                        ? 'bg-primary-100 text-primary-900'
-                        : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                    onClick={() => setSidebarOpen(false)}
-                  >
-                    <Icon className="mr-3 h-5 w-5 flex-shrink-0" aria-hidden="true" />
-                    {item.name}
-                  </Link>
-                )
-              })}
-            </nav>
-          </div>
-          <div className="flex-shrink-0 flex border-t border-gray-200 p-4">
-            <div className="flex-shrink-0 w-full group block">
-              <div className="flex items-center">
-                <div className="ml-3">
-                  <p className="text-sm font-medium text-gray-700">{user?.email}</p>
-                  <button
-                    onClick={handleLogout}
-                    className="text-xs font-medium text-gray-500 group-hover:text-gray-700 flex items-center mt-1"
-                  >
-                    <ArrowRightOnRectangleIcon className="h-3 w-3 mr-1" />
-                    Sign out
-                  </button>
-                </div>
-              </div>
-            </div>
+            <SidebarContent email={user.email} onNavigate={() => setMenuOpen(false)} onSignOut={signOut} />
           </div>
         </div>
+      )}
+
+      <div className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col">
+        <SidebarContent email={user.email} onSignOut={signOut} />
       </div>
 
-      {/* Static sidebar for desktop */}
-      <div className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0">
-        <div className="flex-1 flex flex-col min-h-0 bg-white border-r border-gray-200">
-          <div className="flex-1 h-0 pt-5 pb-4 overflow-y-auto">
-            <div className="flex-shrink-0 flex items-center px-4">
-              <CubeIcon className="h-8 w-8 text-primary-600" />
-              <span className="ml-2 text-xl font-bold text-gray-900">Ads SaaS</span>
-            </div>
-            <nav className="mt-8 px-2 space-y-1">
-              {navigation.map((item) => {
-                const Icon = item.icon
-                return (
-                  <Link
-                    key={item.name}
-                    href={item.href}
-                    className={`group flex items-center px-2 py-2 text-sm font-medium rounded-md ${
-                      item.current
-                        ? 'bg-primary-100 text-primary-900'
-                        : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
-                    <Icon className="mr-3 h-5 w-5 flex-shrink-0" aria-hidden="true" />
-                    {item.name}
-                  </Link>
-                )
-              })}
-            </nav>
-          </div>
-          <div className="flex-shrink-0 flex border-t border-gray-200 p-4">
-            <div className="flex-shrink-0 w-full group block">
-              <div className="flex items-center">
-                <div className="ml-3">
-                  <p className="text-sm font-medium text-gray-700">{user?.email}</p>
-                  <button
-                    onClick={handleLogout}
-                    className="text-xs font-medium text-gray-500 group-hover:text-gray-700 flex items-center mt-1"
-                  >
-                    <ArrowRightOnRectangleIcon className="h-3 w-3 mr-1" />
-                    Sign out
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Main content */}
       <div className="lg:pl-64">
-        {/* Top bar */}
-        <div className="sticky top-0 z-10 bg-white shadow-sm border-b border-gray-200">
-          <div className="flex justify-between items-center px-4 sm:px-6 lg:px-8">
+        <div className="sticky top-0 z-10 border-b border-gray-200 bg-white shadow-sm lg:hidden">
+          <div className="flex items-center px-4 sm:px-6">
             <button
               type="button"
-              className="lg:hidden -ml-0.5 -mt-0.5 h-12 w-12 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500"
-              onClick={() => setSidebarOpen(true)}
+              aria-label="Open menu"
+              className="-ml-0.5 inline-flex h-12 w-12 items-center justify-center rounded-md text-gray-500 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500"
+              onClick={() => setMenuOpen(true)}
             >
-              <span className="sr-only">Open sidebar</span>
               <Bars3Icon className="h-6 w-6" aria-hidden="true" />
             </button>
-            <div className="flex items-center space-x-4">
-              <button
-                type="button"
-                className="p-2 rounded-full text-gray-400 hover:text-gray-500 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500"
-              >
-                <span className="sr-only">View notifications</span>
-                <BellIcon className="h-6 w-6" aria-hidden="true" />
-              </button>
-            </div>
+            <span className="ml-2 text-lg font-semibold text-gray-900">Ads SaaS</span>
           </div>
         </div>
 
-        {/* Page content */}
-        <main className="flex-1">
-          {children}
-        </main>
+        <main className="flex-1">{children}</main>
       </div>
     </div>
   )
