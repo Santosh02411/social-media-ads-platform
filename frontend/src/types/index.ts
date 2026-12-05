@@ -35,8 +35,17 @@ export interface PlatformProviders {
   sandbox: boolean
 }
 
-export interface AccountOption { id: string; name: string; currency?: string }
-export interface PageOption { id: string; name: string; instagramUserId: string | null; instagramUsername: string | null }
+export interface AccountOption {
+  id: string
+  name: string
+  currency?: string
+}
+export interface PageOption {
+  id: string
+  name: string
+  instagramUserId: string | null
+  instagramUsername: string | null
+}
 
 // Campaign types
 export type CampaignState = 'draft' | 'publishing' | 'active' | 'paused' | 'completed'
@@ -67,13 +76,11 @@ export interface Campaign {
   targeting: Targeting
   variants: { headlines: string[]; descriptions: string[] }
   publish_paused: boolean
+  pending_status?: 'active' | 'paused' | null
   user_id: string
   created_at: string
   updated_at: string
   platforms?: CampaignPlatform[]
-  platform_count?: number
-  success_count?: number
-  failed_count?: number
 }
 
 export interface CampaignPlatform {
@@ -106,6 +113,14 @@ export interface CreateCampaignData {
   mediaIds: string[]
 }
 
+// Paginated list responses (the API sorts, filters and pages on the server)
+export interface Pagination {
+  limit: number
+  offset: number
+  total: number
+  hasMore: boolean
+}
+
 // AI + analytics
 export interface AdCopyResult {
   headlines: string[]
@@ -114,7 +129,14 @@ export interface AdCopyResult {
   callToAction: CallToAction
 }
 
-export interface AnalyticsTotals { impressions: number; clicks: number; spend: number; conversions: number; ctr: number; cpc: number }
+export interface AnalyticsTotals {
+  impressions: number
+  clicks: number
+  spend: number
+  conversions: number
+  ctr: number
+  cpc: number
+}
 export interface AnalyticsSummary {
   days: number
   totals: AnalyticsTotals
