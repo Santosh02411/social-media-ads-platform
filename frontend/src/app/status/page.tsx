@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import DashboardLayout from '@/components/DashboardLayout'
-import api from '@/lib/api'
-import type { StatusOverview, Job, Log } from '@/types'
+import { useJobs, useLogs, useOverview, useRetryJob } from '@/lib/hooks'
+import { ErrorState } from '@/components/states'
 import {
   ChartBarIcon,
   CheckCircleIcon,
@@ -11,85 +11,68 @@ import {
   ClockIcon,
   ArrowPathIcon,
   FunnelIcon,
-  MagnifyingGlassIcon
 } from '@heroicons/react/24/outline'
 
 export default function StatusPage() {
-  const [statusOverview, setStatusOverview] = useState<StatusOverview | null>(null)
-  const [jobs, setJobs] = useState<Job[]>([])
-  const [logs, setLogs] = useState<Log[]>([])
-  const [loading, setLoading] = useState(true)
+  const overviewQuery = useOverview()
+  const jobsQuery = useJobs()
+  const logsQuery = useLogs()
+  const retryJob = useRetryJob()
   const [activeTab, setActiveTab] = useState<'overview' | 'jobs' | 'logs'>('overview')
   const [jobFilter, setJobFilter] = useState('all')
   const [logFilter, setLogFilter] = useState('all')
 
-  useEffect(() => {
-    fetchStatusData()
-  }, [])
+  const statusOverview = overviewQuery.data
+  const jobs = jobsQuery.data ?? []
+  const logs = logsQuery.data ?? []
+  const loading = overviewQuery.isLoading || jobsQuery.isLoading || logsQuery.isLoading
+  const failed = overviewQuery.isError || jobsQuery.isError || logsQuery.isError
 
-  const fetchStatusData = async () => {
-    try {
-      const [overviewRes, jobsRes, logsRes] = await Promise.all([
-        api.get('/api/status/overview'),
-        api.get('/api/status/jobs'),
-        api.get('/api/status/logs')
-      ])
-      
-      setStatusOverview(overviewRes.data)
-      setJobs(jobsRes.data.jobs || [])
-      setLogs(logsRes.data.logs || [])
-    } catch (error) {
-      console.error('Failed to fetch status data:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleRetryJob = async (jobId: string) => {
-    try {
-      await api.post(`/api/status/jobs/${jobId}/retry`)
-      fetchStatusData() // Refresh data
-    } catch (error) {
-      console.error('Failed to retry job:', error)
-    }
-  }
-
-  const getStatusColor = (status: string) => {
-    const colors = {
-      success: 'text-green-600',
-      failed: 'text-red-600',
-      processing: 'text-blue-600',
-      pending: 'text-yellow-600'
-    }
-    return colors[status as keyof typeof colors] || 'text-gray-600'
-  }
+  const handleRetryJob = (jobId: string) => retryJob.mutate(jobId)
 
   const getStatusBg = (status: string) => {
     const colors = {
       success: 'bg-green-100 text-green-800',
       failed: 'bg-red-100 text-red-800',
       processing: 'bg-blue-100 text-blue-800',
-      pending: 'bg-yellow-100 text-yellow-800'
+      pending: 'bg-yellow-100 text-yellow-800',
     }
     return colors[status as keyof typeof colors] || 'bg-gray-100 text-gray-800'
   }
 
   const getLogLevelIcon = (level: string) => {
     switch (level) {
-      case 'error': return <ExclamationCircleIcon className="h-4 w-4 text-red-600" />
-      case 'warn': return <ExclamationCircleIcon className="h-4 w-4 text-yellow-600" />
-      case 'info': return <CheckCircleIcon className="h-4 w-4 text-blue-600" />
-      default: return <ClockIcon className="h-4 w-4 text-gray-600" />
+      case 'error':
+        return <ExclamationCircleIcon className="h-4 w-4 text-red-600" />
+      case 'warn':
+        return <ExclamationCircleIcon className="h-4 w-4 text-yellow-600" />
+      case 'info':
+        return <CheckCircleIcon className="h-4 w-4 text-blue-600" />
+      default:
+        return <ClockIcon className="h-4 w-4 text-gray-600" />
     }
   }
 
-  const filteredJobs = jobs.filter(job => 
-    jobFilter === 'all' || job.status === jobFilter
-  )
+  const filteredJobs = jobs.filter((job) => jobFilter === 'all' || job.status === jobFilter)
 
-  const filteredLogs = logs.filter(log => 
-    logFilter === 'all' || log.level === logFilter
-  )
+  const filteredLogs = logs.filter((log) => logFilter === 'all' || log.level === logFilter)
+
+  if (failed && !statusOverview) {
+    return (
+      <DashboardLayout>
+        <div className="px-4 py-8 sm:px-6 lg:px-8">
+          <ErrorState
+            message="Could not load the status data."
+            onRetry={() => {
+              overviewQuery.refetch()
+              jobsQuery.refetch()
+              logsQuery.refetch()
+            }}
+          />
+        </div>
+      </DashboardLayout>
+    )
+  }
 
   if (loading) {
     return (
@@ -177,9 +160,7 @@ export default function StatusPage() {
                   </div>
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Pending Jobs</p>
-                    <p className="text-2xl font-semibold text-gray-900">
-                      {statusOverview.jobs.pending_jobs}
-                    </p>
+                    <p className="text-2xl font-semibold text-gray-900">{statusOverview.jobs.pending_jobs}</p>
                   </div>
                 </div>
               </div>
@@ -191,9 +172,7 @@ export default function StatusPage() {
                   </div>
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Failed Jobs</p>
-                    <p className="text-2xl font-semibold text-gray-900">
-                      {statusOverview.jobs.failed_jobs}
-                    </p>
+                    <p className="text-2xl font-semibold text-gray-900">{statusOverview.jobs.failed_jobs}</p>
                   </div>
                 </div>
               </div>
@@ -205,9 +184,7 @@ export default function StatusPage() {
               <div className="space-y-4">
                 {statusOverview.recentActivity.slice(0, 10).map((log) => (
                   <div key={log.id} className="flex items-start space-x-3">
-                    <div className="mt-1">
-                      {getLogLevelIcon(log.level)}
-                    </div>
+                    <div className="mt-1">{getLogLevelIcon(log.level)}</div>
                     <div className="flex-1">
                       <p className="text-sm text-gray-900">{log.message}</p>
                       <p className="text-xs text-gray-500 mt-1">
@@ -227,12 +204,8 @@ export default function StatusPage() {
             {/* Filters */}
             <div className="bg-white p-4 rounded-lg shadow">
               <div className="flex items-center space-x-4">
-                <FunnelIcon className="h-5 w-5 text-gray-400" />
-                <select
-                  className="input"
-                  value={jobFilter}
-                  onChange={(e) => setJobFilter(e.target.value)}
-                >
+                <FunnelIcon className="h-5 w-5 text-gray-500" />
+                <select className="input" value={jobFilter} onChange={(e) => setJobFilter(e.target.value)}>
                   <option value="all">All Jobs</option>
                   <option value="pending">Pending</option>
                   <option value="processing">Processing</option>
@@ -251,7 +224,9 @@ export default function StatusPage() {
                       <div className="flex items-center justify-between">
                         <div className="flex-1">
                           <div className="flex items-center">
-                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBg(job.status)}`}>
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBg(job.status)}`}
+                            >
                               {job.status}
                             </span>
                             <span className="ml-3 text-sm font-medium text-gray-900">
@@ -259,14 +234,13 @@ export default function StatusPage() {
                             </span>
                           </div>
                           <div className="mt-2 text-sm text-gray-500">
-                            Platform: {job.platform_name || 'Unknown'} • 
-                            Created: {new Date(job.created_at).toLocaleString()}
-                            {job.processed_at && ` • Processed: ${new Date(job.processed_at).toLocaleString()}`}
+                            Platform: {job.platform_name || 'Unknown'} • Created:{' '}
+                            {new Date(job.created_at).toLocaleString()}
+                            {job.processed_at &&
+                              ` • Processed: ${new Date(job.processed_at).toLocaleString()}`}
                           </div>
                           {job.error_message && (
-                            <div className="mt-2 text-sm text-red-600">
-                              Error: {job.error_message}
-                            </div>
+                            <div className="mt-2 text-sm text-red-600">Error: {job.error_message}</div>
                           )}
                         </div>
                         <div className="flex items-center space-x-2">
@@ -295,12 +269,8 @@ export default function StatusPage() {
             {/* Filters */}
             <div className="bg-white p-4 rounded-lg shadow">
               <div className="flex items-center space-x-4">
-                <FunnelIcon className="h-5 w-5 text-gray-400" />
-                <select
-                  className="input"
-                  value={logFilter}
-                  onChange={(e) => setLogFilter(e.target.value)}
-                >
+                <FunnelIcon className="h-5 w-5 text-gray-500" />
+                <select className="input" value={logFilter} onChange={(e) => setLogFilter(e.target.value)}>
                   <option value="all">All Logs</option>
                   <option value="error">Errors</option>
                   <option value="warn">Warnings</option>
@@ -317,17 +287,15 @@ export default function StatusPage() {
                   <li key={log.id}>
                     <div className="px-4 py-4 sm:px-6">
                       <div className="flex items-start space-x-3">
-                        <div className="mt-1">
-                          {getLogLevelIcon(log.level)}
-                        </div>
+                        <div className="mt-1">{getLogLevelIcon(log.level)}</div>
                         <div className="flex-1">
                           <div className="flex items-center">
-                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBg(log.level)}`}>
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBg(log.level)}`}
+                            >
                               {log.level.toUpperCase()}
                             </span>
-                            <span className="ml-3 text-sm font-medium text-gray-900">
-                              {log.message}
-                            </span>
+                            <span className="ml-3 text-sm font-medium text-gray-900">{log.message}</span>
                           </div>
                           <p className="text-xs text-gray-500 mt-1">
                             {new Date(log.created_at).toLocaleString()}
