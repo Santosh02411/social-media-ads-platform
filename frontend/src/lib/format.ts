@@ -18,7 +18,10 @@ export function formatChange(change: number | null): string | null {
 
 export function timeAgo(iso: string | null | undefined) {
   if (!iso) return 'never'
-  const seconds = Math.max(0, (Date.now() - new Date(iso.replace(' ', 'T') + (iso.includes('Z') ? '' : 'Z')).getTime()) / 1000)
+  const seconds = Math.max(
+    0,
+    (Date.now() - new Date(iso.replace(' ', 'T') + (iso.includes('Z') ? '' : 'Z')).getTime()) / 1000,
+  )
   if (seconds < 60) return 'just now'
   if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`
@@ -33,3 +36,9 @@ export const PLATFORM_LABELS: Record<string, string> = {
 }
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787'
+
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
