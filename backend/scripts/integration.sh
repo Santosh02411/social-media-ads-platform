@@ -5,8 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-[ -f .dev.vars ] || npm run --silent setup:secrets -- --sandbox
-grep -q META_GRAPH_BASE .dev.vars || npm run --silent setup:secrets -- --sandbox
+npm run --silent setup:secrets -- --sandbox >/dev/null
 
 LOG_DIR="${TMPDIR:-/tmp}"
 MOCK_PID=""
@@ -37,7 +36,7 @@ run_suite() {
   echo; echo "=== $1 (fresh database)"
   rm -rf .wrangler
   npx wrangler d1 migrations apply ads-saas-db --local >/dev/null 2>&1 || { echo "migrations failed"; return 1; }
-  npx wrangler dev --port 8787 >"$LOG_DIR/wrangler.log" 2>&1 &
+  npx wrangler dev --port 8787 --test-scheduled >"$LOG_DIR/wrangler.log" 2>&1 &
   WRANGLER_PID=$!
   wait_for http://localhost:8787/health "the API" || return 1
   node "$1"
@@ -47,8 +46,10 @@ run_suite() {
 }
 
 FAILED=0
-run_suite tests/security-smoke.mjs || FAILED=1
-run_suite tests/phase2-e2e.mjs || FAILED=1
+# SUITES="tests/phase2-e2e.mjs" npm run test:integration   runs just one
+for suite in ${SUITES:-tests/security-smoke.mjs tests/phase2-e2e.mjs}; do
+  run_suite "$suite" || FAILED=1
+done
 
 echo
 if [ "$FAILED" -eq 0 ]; then echo "Integration suites: all passed"; else echo "Integration suites: FAILURES (see above)"; fi

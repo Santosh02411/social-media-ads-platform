@@ -18,6 +18,7 @@ const state = {
   google: { mutates: [], statusUpdates: [] },
   tiktok: { campaigns: [], adgroups: [], ads: [], videoDownloads: [], statusUpdates: [] },
   anthropic: { calls: [] },
+  emails: [], // everything the app "sent" (browse it at /inbox)
   flaky: new Set(),
 };
 let counter = 1000;
@@ -423,6 +424,46 @@ async function anthropic(req, res, path, query, body) {
 }
 
 // ---------------------------------------------------------------- server
+// ---------------------------------------------------------------- email provider (Resend-style)
+async function emailApi(req, res, path, query, body) {
+  if (path !== '/emails' || req.method !== 'POST') return send(res, 404, { message: 'not found' });
+  if (req.headers.authorization !== 'Bearer test-email-key') {
+    return send(res, 401, { name: 'validation_error', message: 'API key is invalid' });
+  }
+  if (
+    !body.from ||
+    !Array.isArray(body.to) ||
+    body.to.length === 0 ||
+    !body.subject ||
+    !(body.html || body.text)
+  ) {
+    return send(res, 422, { name: 'validation_error', message: 'Missing required field' });
+  }
+  const id = nextId('email_');
+  state.emails.push({
+    id,
+    at: new Date().toISOString(),
+    from: body.from,
+    to: body.to,
+    subject: body.subject,
+    text: body.text || '',
+    html: body.html || '',
+  });
+  return send(res, 200, { id });
+}
+
+const escapeHtml = (t) =>
+  String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+// A browsable inbox, so in sandbox mode you can click the verification / reset links the app "e-mailed"
+function inboxPage() {
+  const items = [...state.emails].reverse().map((m) => {
+    const body = escapeHtml(m.text).replace(/(https?:\/\/[^\s]+)/g, '<a href="$1">$1</a>');
+    return `<article style="border:1px solid #d1d5db;border-radius:8px;padding:16px;margin:16px 0"><h2 style="margin:0 0 4px;font-size:16px">${escapeHtml(m.subject)}</h2><p style="margin:0 0 12px;color:#6b7280;font-size:13px">To ${escapeHtml(m.to.join(', '))} &middot; ${escapeHtml(m.at)}</p><pre style="white-space:pre-wrap;font:14px system-ui">${body}</pre></article>`;
+  });
+  return `<!doctype html><meta charset="utf-8"><title>Sandbox inbox</title><body style="font-family:system-ui;max-width:640px;margin:32px auto;padding:0 16px"><h1>Sandbox inbox</h1><p style="color:#6b7280">Mail the app would have sent (nothing leaves your machine). Newest first.</p>${items.join('') || '<p>No mail yet.</p>'}</body>`;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, BASE);
   const query = Object.fromEntries(url.searchParams);
@@ -430,9 +471,14 @@ const server = http.createServer(async (req, res) => {
   const auth = req.headers.authorization || req.headers['access-token'] || req.headers['x-api-key'] || '';
 
   if (url.pathname === '/__state') return send(res, 200, state);
+  if (url.pathname === '/inbox') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(inboxPage());
+  }
   if (url.pathname === '/__reset') {
     state.flaky.clear();
     state.requests.length = 0;
+    state.emails.length = 0;
     for (const k of ['meta', 'google', 'tiktok', 'anthropic'])
       for (const list of Object.values(state[k])) {
         if (Array.isArray(list)) list.length = 0;
@@ -448,6 +494,7 @@ const server = http.createServer(async (req, res) => {
     ['/google-oauth', googleOAuth],
     ['/tiktok', tiktok],
     ['/anthropic', anthropic],
+    ['/email', emailApi],
   ];
   for (const [prefix, handler] of mounts) {
     if (url.pathname.startsWith(`${prefix}/`)) {

@@ -10,7 +10,10 @@ import { dirname, join } from 'node:path';
 const target = join(dirname(fileURLToPath(import.meta.url)), '..', '.dev.vars');
 const sandbox = process.argv.includes('--sandbox');
 
-const SANDBOX_BLOCK = `
+const BLOCKS = [
+  [
+    'META_GRAPH_BASE',
+    `
 # --- sandbox: ad platforms and Claude API are served by the local mock (npm run mock:platforms) ---
 META_GRAPH_BASE=http://localhost:9100/meta
 META_OAUTH_DIALOG_BASE=http://localhost:9100/meta
@@ -29,20 +32,41 @@ GOOGLE_ADS_DEVELOPER_TOKEN=mock-developer-token
 TIKTOK_APP_ID=mock-tiktok-app
 TIKTOK_APP_SECRET=mock-tiktok-secret
 QUEUE_RETRY_BASE_SECONDS=2
-`;
+`,
+  ],
+  [
+    'EMAIL_API_BASE',
+    `
+# --- sandbox e-mail: the app "sends" to the mock; read it at http://localhost:9100/inbox ---
+EMAIL_API_BASE=http://localhost:9100/email
+EMAIL_API_KEY=test-email-key
+EMAIL_FROM=Ads SaaS <noreply@example.com>
+`,
+  ],
+];
 
 if (!existsSync(target)) {
   writeFileSync(
     target,
-    `JWT_SECRET=${randomBytes(48).toString('base64url')}\nENCRYPTION_KEY=${randomBytes(32).toString('base64')}\n${sandbox ? SANDBOX_BLOCK : ''}`,
+    `JWT_SECRET=${randomBytes(48).toString('base64url')}\nENCRYPTION_KEY=${randomBytes(32).toString('base64')}\n${sandbox ? BLOCKS.map(([, text]) => text).join('') : ''}`,
     { mode: 0o600 },
   );
   console.log('Created backend/.dev.vars with new random JWT_SECRET and ENCRYPTION_KEY.');
-  if (sandbox) console.log('Sandbox mode enabled: start the mock with `npm run mock:platforms`.');
+  if (sandbox)
+    console.log(
+      'Sandbox mode enabled: start the mock with `npm run mock:platforms` (mail shows at http://localhost:9100/inbox).',
+    );
   console.log('Keep it private: it is git-ignored. Use `wrangler secret put` for production.');
-} else if (sandbox && !readFileSync(target, 'utf8').includes('META_GRAPH_BASE')) {
-  appendFileSync(target, SANDBOX_BLOCK);
-  console.log('Added the sandbox block to the existing .dev.vars (secrets untouched).');
+} else if (sandbox) {
+  // Add whichever sandbox blocks are missing; existing secrets are never touched
+  const current = readFileSync(target, 'utf8');
+  const missing = BLOCKS.filter(([marker]) => !current.includes(marker));
+  if (missing.length > 0) {
+    appendFileSync(target, missing.map(([, text]) => text).join(''));
+    console.log('Added the missing sandbox settings to the existing .dev.vars (secrets untouched).');
+  } else {
+    console.log('.dev.vars already has the sandbox settings - leaving it untouched.');
+  }
 } else {
   console.log('.dev.vars already exists - leaving it untouched.');
 }
