@@ -15,7 +15,8 @@ type OverrideKey =
   | 'GOOGLE_OAUTH_AUTH_URL'
   | 'TIKTOK_API_BASE'
   | 'TIKTOK_PORTAL_BASE'
-  | 'ANTHROPIC_API_BASE';
+  | 'ANTHROPIC_API_BASE'
+  | 'EMAIL_API_BASE';
 
 export interface Endpoints {
   metaGraph: string;
@@ -28,6 +29,7 @@ export interface Endpoints {
   tiktok: string;
   tiktokPortal: string;
   anthropic: string;
+  email: string;
 }
 
 export function getEndpoints(env: Env): Endpoints {
@@ -48,6 +50,7 @@ export function getEndpoints(env: Env): Endpoints {
     tiktok: pick('TIKTOK_API_BASE', 'https://business-api.tiktok.com/open_api/v1.3'),
     tiktokPortal: pick('TIKTOK_PORTAL_BASE', 'https://business-api.tiktok.com/portal/auth'),
     anthropic: pick('ANTHROPIC_API_BASE', 'https://api.anthropic.com'),
+    email: pick('EMAIL_API_BASE', 'https://api.resend.com'),
   };
 }
 
