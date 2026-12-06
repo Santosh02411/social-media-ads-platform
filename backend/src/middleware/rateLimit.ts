@@ -37,6 +37,24 @@ export function rateLimit({ name, limit, windowSeconds, by }: RateLimitOptions):
   };
 }
 
+/**
+ * Counts one event for `id` (hashed, so addresses never appear in KV keys) and says whether it is still
+ * within `limit` per `windowSeconds`. Used to stop an endpoint being aimed at one person's inbox.
+ */
+export async function allowEvent(
+  env: Env,
+  name: string,
+  id: string,
+  limit: number,
+  windowSeconds: number,
+): Promise<boolean> {
+  const key = `rl:${name}:${await sha256Hex(id.toLowerCase())}`;
+  const current = parseInt((await env.SESSIONS.get(key)) || '0', 10);
+  if (current >= limit) return false;
+  await env.SESSIONS.put(key, String(current + 1), { expirationTtl: Math.max(60, windowSeconds) });
+  return true;
+}
+
 /* ---- per-account failed-login lockout (so botnets rotating IPs still get throttled) ---- */
 
 const FAILED_LOGIN_LIMIT = 5;
