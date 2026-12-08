@@ -3,9 +3,12 @@ import type { AppContext, AppEnv, Campaign as CampaignDto } from '../types';
 import { Campaign, CAMPAIGN_SORT_COLUMNS, type CampaignFilters } from '../models/Campaign';
 import { Log } from '../models/Log';
 import { bodyOf, validateJson } from '../middleware/validate';
-import { parseEnumList, parseListQuery, paginationOf } from '../utils/query';
+import { getBoundedInt, parseEnumList, parseListQuery, paginationOf } from '../utils/query';
 import { badRequest, conflict, notFound, AppError, validationFailed } from '../utils/errors';
 import { enqueueMetricsSync } from '../services/metrics';
+import { summarize } from '../services/analytics';
+import { verifiedEmailRequired } from '../services/email';
+import { User } from '../models/User';
 import {
   CAMPAIGN_STATES,
   OBJECTIVES,
@@ -25,6 +28,22 @@ async function loadOwned(c: AppContext): Promise<CampaignDto> {
   const found = await model(c).findById(c.req.param('id') ?? '');
   if (!found || found.user_id !== c.get('userId')) throw notFound('Campaign');
   return found;
+}
+
+/**
+ * Publishing and switching ads on spend real money, so an unconfirmed address cannot do it (only when email
+ * is configured: otherwise nobody could confirm). Pausing is always allowed: stopping spend must never be blocked.
+ */
+async function requireVerifiedEmail(c: AppContext): Promise<void> {
+  if (!verifiedEmailRequired(c.env)) return;
+  const user = await new User(c.env.DB).findById(c.get('userId'));
+  if (!user?.email_verified_at) {
+    throw new AppError(
+      403,
+      'Confirm your email address before publishing ads. Check your inbox, or ask for a new link in Settings.',
+      'EMAIL_NOT_VERIFIED',
+    );
+  }
 }
 
 const placeholders = (items: readonly unknown[]) => items.map(() => '?').join(',');
@@ -201,6 +220,8 @@ campaigns.delete('/:id', async (c) => {
 // Publish: creates the campaign on every selected platform (asynchronously, via the queue)
 campaigns.post('/:id/publish', async (c) => {
   const campaign = await loadOwned(c);
+  await requireVerifiedEmail(c);
+  if (campaign.status === 'completed') throw conflict('This campaign has finished its run.');
   if (campaign.status === 'publishing') throw conflict('This campaign is already being published');
 
   const missing = (
@@ -271,6 +292,10 @@ for (const [action, status] of [
 ] as const) {
   campaigns.post(`/:id/${action}`, async (c) => {
     const campaign = await loadOwned(c);
+    if (action === 'activate') {
+      await requireVerifiedEmail(c);
+      if (campaign.status === 'completed') throw conflict('This campaign has finished its run.');
+    }
     if (campaign.status === 'publishing') throw conflict('The campaign is still being published');
 
     const published = campaign.platforms.filter((p) => p.status === 'success');
@@ -298,6 +323,13 @@ for (const [action, status] of [
     );
   });
 }
+
+// This campaign's own numbers (same shape as the dashboard summary)
+campaigns.get('/:id/metrics', async (c) => {
+  const campaign = await loadOwned(c);
+  const days = getBoundedInt(c, 'days', { fallback: 30, min: 1, max: 90 });
+  return c.json(await summarize(c.env, c.get('userId'), days, campaign.id));
+});
 
 // Pull fresh performance numbers now
 campaigns.post('/:id/sync-metrics', async (c) => {
