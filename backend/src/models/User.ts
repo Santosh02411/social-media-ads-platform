@@ -10,7 +10,8 @@ export const BCRYPT_COST = 12;
 // unknown so "no such user" and "wrong password" take the same time.
 export const DUMMY_HASH = '$2a$12$CNGOpELVL5ErRHCllafnfuacz1jl9pBy4afgYtDnptNLUkEktVvXG';
 
-const PUBLIC_COLUMNS = 'id, email, name, created_at, updated_at';
+const PUBLIC_COLUMNS = 'id, email, name, email_verified_at, created_at, updated_at';
+const HASH_COLUMNS = 'id, email, password_hash, name, email_verified_at, created_at, updated_at';
 
 export class User {
   constructor(private readonly db: D1Database) {}
@@ -40,9 +41,7 @@ export class User {
   // Case-insensitive so accounts created before emails were normalised still match.
   findByEmail(email: string): Promise<UserRow | null> {
     return this.db
-      .prepare(
-        'SELECT id, email, password_hash, name, created_at, updated_at FROM users WHERE lower(email) = lower(?)',
-      )
+      .prepare(`SELECT ${HASH_COLUMNS} FROM users WHERE lower(email) = lower(?)`)
       .bind(email)
       .first<UserRow>();
   }
@@ -75,6 +74,27 @@ export class User {
       .bind(name ?? null, userId)
       .run();
     return this.findById(userId);
+  }
+
+  findByIdWithHash(userId: string): Promise<UserRow | null> {
+    return this.db.prepare(`SELECT ${HASH_COLUMNS} FROM users WHERE id = ?`).bind(userId).first<UserRow>();
+  }
+
+  async setPassword(userId: string, newPassword: string): Promise<void> {
+    const hash = await bcrypt.hash(newPassword, BCRYPT_COST);
+    await this.db
+      .prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .bind(hash, userId)
+      .run();
+  }
+
+  async markEmailVerified(userId: string): Promise<void> {
+    await this.db
+      .prepare(
+        'UPDATE users SET email_verified_at = COALESCE(email_verified_at, CURRENT_TIMESTAMP) WHERE id = ?',
+      )
+      .bind(userId)
+      .run();
   }
 
   async delete(userId: string): Promise<void> {
