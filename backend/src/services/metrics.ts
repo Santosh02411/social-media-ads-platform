@@ -68,7 +68,12 @@ export async function enqueueMetricsSync(
   env: Env,
   { userId, campaignId }: { userId?: string; campaignId?: string } = {},
 ): Promise<number> {
-  const where = ["cp.status = 'success'", 'cp.external_ref IS NOT NULL', "c.status IN ('active', 'paused')"];
+  const where = [
+    "cp.status = 'success'",
+    'cp.external_ref IS NOT NULL',
+    // finished campaigns keep syncing for two weeks so their last days are not missed
+    "(c.status IN ('active', 'paused') OR (c.status = 'completed' AND date(c.schedule_end) >= date('now', '-14 days')))",
+  ];
   const params: string[] = [];
   if (userId) {
     where.push('c.user_id = ?');
