@@ -18,6 +18,7 @@ import { originGuard } from './middleware/originGuard';
 import { getAllowedOrigins } from './utils/config';
 import { CampaignWorker } from './workers/CampaignWorker';
 import { enqueueMetricsSync } from './services/metrics';
+import { completeFinishedCampaigns } from './services/lifecycle';
 
 const app = new Hono<AppEnv>();
 
@@ -45,6 +46,7 @@ app.use('*', (c, next) =>
     origin: (origin) => (getAllowedOrigins(c.env).includes(origin) ? origin : null),
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type'],
+    exposeHeaders: ['Content-Disposition'], // so the app can name downloaded files
     credentials: true,
     maxAge: 600,
   })(c, next),
@@ -103,6 +105,11 @@ export default {
 
   // Cron trigger (see wrangler.toml): refresh performance numbers for published campaigns
   scheduled: (_event: ScheduledController, env: Env, ctx: ExecutionContext) => {
-    ctx.waitUntil(enqueueMetricsSync(env));
+    ctx.waitUntil(
+      (async () => {
+        await completeFinishedCampaigns(env); // end date passed -> "completed"
+        await enqueueMetricsSync(env);
+      })(),
+    );
   },
 } satisfies ExportedHandler<Env, QueueMessage>;

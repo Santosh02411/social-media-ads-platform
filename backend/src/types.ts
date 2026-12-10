@@ -24,6 +24,8 @@ export interface Env {
   META_API_VERSION?: string;
   GOOGLE_ADS_API_VERSION?: string;
   ANTHROPIC_MODEL?: string;
+  /** "false" lets unverified users publish even when email is configured. */
+  REQUIRE_VERIFIED_EMAIL?: string;
 
   // Optional secrets: a feature switches on when its secrets exist
   ANTHROPIC_API_KEY?: string;
@@ -34,6 +36,9 @@ export interface Env {
   GOOGLE_ADS_DEVELOPER_TOKEN?: string;
   TIKTOK_APP_ID?: string;
   TIKTOK_APP_SECRET?: string;
+  /** Transactional email (Resend-compatible API). Password reset and verification switch on when both exist. */
+  EMAIL_API_KEY?: string;
+  EMAIL_FROM?: string;
 
   // Sandbox overrides (ignored in production)
   META_GRAPH_BASE?: string;
@@ -44,6 +49,7 @@ export interface Env {
   TIKTOK_API_BASE?: string;
   TIKTOK_PORTAL_BASE?: string;
   ANTHROPIC_API_BASE?: string;
+  EMAIL_API_BASE?: string;
 }
 
 /** Values set by middleware and read by handlers via c.get(...). */
@@ -101,6 +107,7 @@ export interface UserRow {
   email: string;
   password_hash: string;
   name: string | null;
+  email_verified_at: string | null;
   created_at: string;
   updated_at: string;
 }
