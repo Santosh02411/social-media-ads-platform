@@ -4,6 +4,7 @@
 //   terminal 3: npm run test:e2e
 // Verifies our HTTP calls, retries, idempotency and security. It cannot prove the real
 // platforms accept the same payloads: see docs/INTEGRATIONS.md for the go-live checklist.
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createHash, createHmac } from 'node:crypto';
 
@@ -69,6 +70,32 @@ class Client {
   }
 }
 
+// ---- the mock e-mail provider: what the app "sent"
+const PW = 'Str0ngPassw0rd';
+async function mailsTo(address, subject) {
+  const { emails } = await mockState();
+  return emails.filter((m) => m.to.includes(address) && subject.test(m.subject));
+}
+async function waitForMail(address, subject, { count = 1, timeout = 10000 } = {}) {
+  const found = await until(
+    async () => {
+      const mails = await mailsTo(address, subject);
+      return mails.length >= count ? mails : null;
+    },
+    { timeout, every: 300 },
+  );
+  return found ? found[found.length - 1] : null;
+}
+const tokenFrom = (mail) => mail.text.match(/token=([0-9a-f]{64})/)?.[1];
+
+// ---- direct database access (local D1) for states the API intentionally cannot create
+const d1 = (sql) =>
+  JSON.parse(
+    execFileSync('npx', ['wrangler', 'd1', 'execute', 'ads-saas-db', '--local', '--json', '--command', sql], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString(),
+  )[0].results;
+
 async function newUser(label) {
   const c = new Client();
   const email = `${label}+${Date.now()}@example.com`;
@@ -76,6 +103,11 @@ async function newUser(label) {
     body: { email, password: 'Str0ngPassw0rd', name: label },
   });
   if (reg.status !== 201) throw new Error(`register failed: ${reg.status} ${JSON.stringify(reg.json)}`);
+  // Publishing needs a confirmed address: follow the link the app e-mailed, like a real user
+  const mail = await waitForMail(email, /Confirm your email/);
+  if (!mail) throw new Error('no verification email arrived');
+  const verified = await c.req('POST', '/api/auth/verify-email', { body: { token: tokenFrom(mail) } });
+  if (verified.status !== 200) throw new Error(`verification failed: ${verified.status}`);
   await c.login(email, 'Str0ngPassw0rd');
   return c;
 }
@@ -932,6 +964,409 @@ check(
 check(
   'logs: search the message text',
   (await alice.req('GET', '/api/status/logs?q=publish')).json.logs.every((l) => /publish/i.test(l.message)),
+);
+
+console.log('\n[13] Email verification');
+const anon = new Client();
+const dana = new Client();
+const danaEmail = `dana+${Date.now()}@example.com`;
+r = await anon.req('GET', '/api/auth/capabilities');
+check(
+  'capabilities: the sandbox points at its inbox',
+  r.json.sandboxInbox === 'http://localhost:9100/inbox',
+  JSON.stringify(r.json),
+);
+check(
+  'capabilities: email, password reset and verification are on in the sandbox',
+  r.json.email === true && r.json.passwordReset === true && r.json.emailVerificationRequired === true,
+  JSON.stringify(r.json),
+);
+r = await dana.req('POST', '/api/auth/register', { body: { email: danaEmail, password: PW, name: 'Dana' } });
+check(
+  'registering reports the address as not verified yet',
+  r.status === 201 && r.json.user.emailVerified === false,
+  JSON.stringify(r.json),
+);
+let mail = await waitForMail(danaEmail, /Confirm your email/);
+check(
+  'a confirmation email with a one-time link was sent',
+  mail &&
+    mail.to[0] === danaEmail &&
+    mail.text.includes('http://localhost:3000/verify-email?token=') &&
+    /^[0-9a-f]{64}$/.test(tokenFrom(mail)),
+  JSON.stringify(mail?.text),
+);
+check(
+  'the email is escaped, readable HTML as well as text',
+  /<a href="http:\/\/localhost:3000\/verify-email/.test(mail.html) && !mail.html.includes('<script'),
+);
+await dana.login(danaEmail, PW);
+check(
+  '/me says the address is not verified',
+  (await dana.req('GET', '/api/auth/me')).json.user.emailVerified === false,
+);
+
+const danaPlatform = (await dana.req('POST', '/api/platforms', { body: { name: 'FB', type: 'facebook' } }))
+  .json.platform.id;
+const danaCampaign = (
+  await dana.req('POST', '/api/campaigns', {
+    body: { title: 'Dana draft', budget: 5, platforms: [danaPlatform] },
+  })
+).json.campaign.id;
+r = await dana.req('POST', `/api/campaigns/${danaCampaign}/publish`, { body: {} });
+check(
+  'an unverified user cannot publish (403 EMAIL_NOT_VERIFIED)',
+  r.status === 403 && r.json.code === 'EMAIL_NOT_VERIFIED',
+  JSON.stringify(r.json),
+);
+r = await dana.req('POST', `/api/campaigns/${danaCampaign}/activate`, { body: {} });
+check('...nor activate ads', r.status === 403 && r.json.code === 'EMAIL_NOT_VERIFIED');
+
+r = await dana.req('POST', '/api/auth/resend-verification', { body: {} });
+mail = await waitForMail(danaEmail, /Confirm your email/, { count: 2 });
+check(
+  '"resend" sends a fresh email',
+  r.status === 202 && (await mailsTo(danaEmail, /Confirm your email/)).length === 2,
+);
+const verifyToken = tokenFrom(mail);
+r = await anon.req('POST', '/api/auth/verify-email', { body: { token: '0'.repeat(64) } });
+check('a made-up token is rejected', r.status === 400 && r.json.code === 'INVALID_TOKEN');
+r = await anon.req('POST', '/api/auth/verify-email', { body: { token: verifyToken } });
+check(
+  'the real link verifies the address (no login needed: it may be opened on another device)',
+  r.status === 200 && r.json.verified === true,
+  JSON.stringify(r.json),
+);
+r = await anon.req('POST', '/api/auth/verify-email', { body: { token: verifyToken } });
+check('a link works only once', r.status === 400 && r.json.code === 'INVALID_TOKEN');
+check('/me now says verified', (await dana.req('GET', '/api/auth/me')).json.user.emailVerified === true);
+r = await dana.req('POST', `/api/campaigns/${danaCampaign}/publish`, { body: {} });
+check(
+  'a verified user passes the gate (and is then told what the draft still lacks)',
+  r.status === 400 && /creative/i.test(r.json.error),
+  JSON.stringify(r.json),
+);
+check(
+  'resending when already verified says so',
+  (await dana.req('POST', '/api/auth/resend-verification', { body: {} })).json.alreadyVerified === true,
+);
+
+console.log('\n[14] Password reset');
+const unknown = `nobody+${Date.now()}@example.com`;
+const forUnknown = await anon.req('POST', '/api/auth/forgot-password', { body: { email: unknown } });
+const forDana = await anon.req('POST', '/api/auth/forgot-password', {
+  body: { email: danaEmail.toUpperCase() },
+});
+check(
+  'forgot-password answers identically for known and unknown addresses (no account enumeration)',
+  forUnknown.status === 202 && forDana.status === 202 && forUnknown.json.message === forDana.json.message,
+  JSON.stringify([forUnknown.json, forDana.json]),
+);
+const resetA = tokenFrom(await waitForMail(danaEmail, /Reset your/));
+check(
+  'a known address gets a reset email (address matched case-insensitively)',
+  /^[0-9a-f]{64}$/.test(resetA),
+);
+await sleep(1200);
+check('an unknown address gets nothing', (await mailsTo(unknown, /./)).length === 0);
+await anon.req('POST', '/api/auth/forgot-password', { body: { email: danaEmail } });
+const resetB = tokenFrom(await waitForMail(danaEmail, /Reset your/, { count: 2 }));
+check('every request gets its own token', resetA !== resetB);
+
+const oldCookie = dana.cookie;
+r = await anon.req('POST', '/api/auth/reset-password', { body: { token: resetA, password: 'short1' } });
+check(
+  'a weak new password is refused without burning the link',
+  r.status === 400 && r.json.code === 'VALIDATION_ERROR',
+);
+const NEW_PW = 'N3wPassw0rdXyz';
+r = await anon.req('POST', '/api/auth/reset-password', { body: { token: resetA, password: NEW_PW } });
+check('the link sets the new password', r.status === 200, JSON.stringify(r.json));
+check(
+  'every existing session was signed out',
+  (await anon.req('GET', '/api/auth/me', { cookie: oldCookie })).status === 401,
+);
+check('the old password no longer works', (await new Client().login(danaEmail, PW)).status === 401);
+const danaNew = new Client();
+check('the new password works', (await danaNew.login(danaEmail, NEW_PW)).status === 200);
+r = await anon.req('POST', '/api/auth/reset-password', {
+  body: { token: resetA, password: 'An0therPassw0rd' },
+});
+check('a reset link works only once', r.status === 400 && r.json.code === 'INVALID_TOKEN');
+r = await anon.req('POST', '/api/auth/reset-password', {
+  body: { token: resetB, password: 'An0therPassw0rd' },
+});
+check(
+  'an older, unused link dies when the password has changed since',
+  r.status === 400 && r.json.code === 'INVALID_TOKEN',
+  JSON.stringify(r.json),
+);
+await anon.req('POST', '/api/auth/forgot-password', { body: { email: danaEmail } });
+await anon.req('POST', '/api/auth/forgot-password', { body: { email: danaEmail } });
+await sleep(1500);
+check(
+  'one address cannot be flooded: only 3 emails per hour, silently',
+  (await mailsTo(danaEmail, /Reset your/)).length === 3,
+);
+
+console.log('\n[15] Account: profile, password, sessions');
+Object.assign(dana, { cookie: danaNew.cookie });
+r = await dana.req('PUT', '/api/auth/profile', { body: { name: '  Dana Doe  ' } });
+check(
+  'profile name can be changed (trimmed)',
+  r.status === 200 &&
+    r.json.user.name === 'Dana Doe' &&
+    (await dana.req('GET', '/api/auth/me')).json.user.name === 'Dana Doe',
+);
+r = await dana.req('PUT', '/api/auth/profile', { body: { name: '' } });
+check('an empty name is refused', r.status === 400);
+
+const second = new Client();
+await second.login(danaEmail, NEW_PW);
+r = await dana.req('POST', '/api/auth/change-password', {
+  body: { currentPassword: 'WrongPassw0rd', newPassword: 'An0therPassw0rd' },
+});
+check('wrong current password -> 403', r.status === 403 && r.json.code === 'WRONG_PASSWORD');
+r = await dana.req('POST', '/api/auth/change-password', {
+  body: { currentPassword: NEW_PW, newPassword: NEW_PW },
+});
+check('reusing the same password is refused', r.status === 400);
+r = await dana.req('POST', '/api/auth/change-password', {
+  body: { currentPassword: NEW_PW, newPassword: 'weak' },
+});
+check('the password policy applies', r.status === 400 && r.json.code === 'VALIDATION_ERROR');
+const CHANGED_PW = 'An0therPassw0rd';
+r = await dana.req('POST', '/api/auth/change-password', {
+  body: { currentPassword: NEW_PW, newPassword: CHANGED_PW },
+});
+check(
+  'changing the password works and reports how many other sessions it signed out',
+  r.status === 200 && r.json.signedOutElsewhere >= 1,
+  JSON.stringify(r.json),
+);
+check(
+  'this device stays signed in, other devices are signed out',
+  (await dana.req('GET', '/api/auth/me')).status === 200 &&
+    (await second.req('GET', '/api/auth/me')).status === 401,
+);
+check(
+  'only the new password logs in',
+  (await new Client().login(danaEmail, NEW_PW)).status === 401 &&
+    (await new Client().login(danaEmail, CHANGED_PW)).status === 200,
+);
+
+const phone = new Client();
+const tablet = new Client();
+await phone.login(danaEmail, CHANGED_PW);
+await tablet.login(danaEmail, CHANGED_PW);
+r = await dana.req('GET', '/api/auth/sessions');
+const sessions = r.json.sessions;
+check(
+  'sessions list: every device, newest first, exactly one marked current, no secrets',
+  r.status === 200 &&
+    sessions.length >= 3 &&
+    sessions.filter((x) => x.current).length === 1 &&
+    sessions.every((x) => /^[0-9a-f]{16}$/.test(x.id) && x.device && x.createdAt) &&
+    !JSON.stringify(sessions).match(/[0-9a-f]{64}/),
+  JSON.stringify(sessions),
+);
+const others = sessions.filter((x) => !x.current);
+r = await dana.req('DELETE', `/api/auth/sessions/${others[0].id}`);
+check(
+  'one session can be signed out remotely',
+  r.status === 200 &&
+    (await dana.req('GET', '/api/auth/sessions')).json.sessions.length === sessions.length - 1,
+);
+check(
+  'unknown session -> 404',
+  (await dana.req('DELETE', `/api/auth/sessions/${'f'.repeat(16)}`)).status === 404,
+);
+check(
+  "one user cannot sign out another user's session",
+  (await alice.req('DELETE', `/api/auth/sessions/${sessions.find((x) => x.current).id}`)).status === 404,
+);
+r = await phone.req('POST', '/api/auth/logout-all', { body: {} });
+check(
+  '"sign out everywhere" ends every session including this one, and clears the cookie',
+  r.status === 200 &&
+    (await dana.req('GET', '/api/auth/me')).status === 401 &&
+    (await phone.req('GET', '/api/auth/me')).status === 401 &&
+    (await tablet.req('GET', '/api/auth/me')).status === 401 &&
+    /ads_session=;|max-age=0/i.test(r.headers.get('set-cookie') || ''),
+);
+await dana.login(danaEmail, CHANGED_PW);
+
+console.log("\n[16] A campaign's own metrics and the CSV export");
+r = await alice.req('GET', `/api/campaigns/${launchId}/metrics?days=7`);
+check(
+  "a campaign's metrics: same shape as the dashboard, just for it",
+  r.status === 200 &&
+    r.json.totals.impressions === 14430 &&
+    r.json.totals.clicks === 636 &&
+    r.json.byPlatform.length === 4 &&
+    r.json.hasData === true,
+  JSON.stringify(r.json.totals),
+);
+check(
+  'a campaign with no synced data says so',
+  (await alice.req('GET', `/api/campaigns/${flakyId}/metrics`)).json.hasData === false,
+);
+check(
+  "another user's campaign -> 404",
+  (await mallory.req('GET', `/api/campaigns/${launchId}/metrics`)).status === 404,
+);
+check(
+  'days is clamped to 1..90',
+  (await alice.req('GET', `/api/campaigns/${launchId}/metrics?days=5000`)).json.days === 90,
+);
+
+r = await alice.req('GET', '/api/analytics/export?days=7');
+const csvText = await r.res.text();
+const csvLines = csvText.trim().split('\r\n');
+check(
+  'export is a CSV download with a dated filename',
+  r.status === 200 &&
+    /^text\/csv/.test(r.headers.get('content-type')) &&
+    /attachment; filename="performance-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv"/.test(
+      r.headers.get('content-disposition'),
+    ),
+  r.headers.get('content-disposition'),
+);
+check(
+  'header row + one row per campaign x platform x day (4 platforms x 3 days)',
+  csvLines[0] === 'date,campaign,platform,impressions,clicks,ctr_percent,spend,conversions,currency' &&
+    csvLines.length === 13,
+  csvLines[0] + ' / ' + csvLines.length,
+);
+check(
+  'rows carry the real numbers and the currency',
+  csvLines.slice(1).every((l) => l.split(',').length === 9 && l.endsWith(',USD')) &&
+    csvLines.slice(1).some((l) => l.includes(',google,')),
+);
+check(
+  'the campaign filter gives the same rows',
+  (await (await alice.req('GET', `/api/analytics/export?days=7&campaignId=${launchId}`)).res.text())
+    .trim()
+    .split('\r\n').length === 13,
+);
+check(
+  "another user's export is just the header",
+  (await (await mallory.req('GET', '/api/analytics/export?days=7')).res.text()).trim().split('\r\n')
+    .length === 1,
+);
+check('the export is not cacheable', r.headers.get('cache-control') === 'no-store');
+
+// formula injection: a campaign called =HYPERLINK(...) must not become a live formula in Excel/Sheets
+const evilTitle = '=HYPERLINK("http://evil.example","click")';
+const evilId = (
+  await alice.req('POST', '/api/campaigns', { body: { title: evilTitle, budget: 5, platforms: [fb] } })
+).json.campaign.id;
+const today = new Date().toISOString().slice(0, 10);
+d1(
+  `INSERT INTO metrics_daily (campaign_id, platform_id, date, impressions, clicks, spend, conversions, currency) VALUES ('${evilId}', '${fb}', '${today}', 10, 1, 1.5, 0, 'USD')`,
+);
+const evilCsv = await (
+  await alice.req('GET', `/api/analytics/export?days=1&campaignId=${evilId}`)
+).res.text();
+check(
+  'formula injection is neutralised in the CSV',
+  evilCsv.includes(`"'=HYPERLINK(""http://evil.example"",""click"")"`) && !/(^|,)=HYPERLINK/m.test(evilCsv),
+  evilCsv,
+);
+
+console.log('\n[17] Campaigns finish when their end date has passed');
+const mkEnded = async (title, extra) =>
+  (await alice.req('POST', '/api/campaigns', { body: { title, budget: 5, platforms: [fb], ...extra } })).json
+    .campaign.id;
+const ended = await mkEnded('Ended Promo', { scheduleEnd: '2020-01-01' });
+const endedIso = await mkEnded('Ended Promo (iso)', { scheduleEnd: '2021-06-30T23:00:00Z' });
+const future = await mkEnded('Future Promo', { scheduleEnd: '2099-01-01' });
+const openEnded = await mkEnded('Open-ended Promo', {});
+const neverRan = await mkEnded('Old draft', { scheduleEnd: '2020-01-01' });
+for (const id of [ended, endedIso, future, openEnded])
+  d1(`UPDATE campaigns SET status = 'paused' WHERE id = '${id}'`);
+let cron = await fetch(`${BASE}/cdn-cgi/handler/scheduled`);
+if (cron.status === 404) cron = await fetch(`${BASE}/__scheduled`);
+check(
+  'the cron trigger can be fired locally (wrangler dev --test-scheduled)',
+  cron.status === 200,
+  `status ${cron.status}`,
+);
+const statusOf = async (id) => (await alice.req('GET', `/api/campaigns/${id}`)).json.campaign.status;
+const settled = await until(async () => ((await statusOf(ended)) === 'completed' ? true : null), {
+  timeout: 15000,
+});
+check(
+  'past end date (paused or active) -> completed',
+  Boolean(settled) && (await statusOf(endedIso)) === 'completed',
+);
+check(
+  'a future end date, an open-ended campaign and a never-published draft are left alone',
+  (await statusOf(future)) === 'paused' &&
+    (await statusOf(openEnded)) === 'paused' &&
+    (await statusOf(neverRan)) === 'draft',
+);
+r = await alice.req('POST', `/api/campaigns/${ended}/activate`, { body: {} });
+check(
+  'a finished campaign cannot be activated or published again',
+  r.status === 409 &&
+    (await alice.req('POST', `/api/campaigns/${ended}/publish`, { body: {} })).status === 409,
+  JSON.stringify(r.json),
+);
+check(
+  'the status filter finds finished campaigns',
+  (await alice.req('GET', '/api/campaigns?status=completed&limit=100')).json.campaigns.length === 2,
+);
+
+console.log('\n[18] Deleting an account');
+r = await upload(dana, 'dana.png', 'image/png', PNG);
+const danaMedia = r.json.media;
+const danaId = (await dana.req('GET', '/api/auth/me')).json.user.id;
+const r2Key = `${danaId}/${danaMedia.id}-dana.png`;
+const r2Exists = () => {
+  try {
+    execFileSync('npx', ['wrangler', 'r2', 'object', 'get', `ads-saas-media/${r2Key}`, '--local', '--pipe'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+};
+check('the uploaded file is in storage', r2Exists());
+r = await dana.req('DELETE', '/api/auth/account', { body: { password: 'WrongPassw0rd' } });
+check('the wrong password cannot delete the account', r.status === 403 && r.json.code === 'WRONG_PASSWORD');
+d1(`UPDATE campaigns SET status = 'active' WHERE id = '${danaCampaign}'`);
+r = await dana.req('DELETE', '/api/auth/account', { body: { password: CHANGED_PW } });
+check(
+  'a running campaign blocks deletion (its ads would keep spending)',
+  r.status === 409 && /Pause your running campaigns/.test(r.json.error),
+  JSON.stringify(r.json),
+);
+d1(`UPDATE campaigns SET status = 'draft' WHERE id = '${danaCampaign}'`);
+const danaSession = dana.cookie;
+r = await dana.req('DELETE', '/api/auth/account', { body: { password: CHANGED_PW } });
+check('with nothing running, the account is deleted', r.status === 200, JSON.stringify(r.json));
+const count = (table, col = 'user_id') =>
+  d1(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} = '${danaId}'`)[0].n;
+check(
+  'everything the account owned is gone: user, platforms, campaigns, media rows and logs',
+  count('users', 'id') === 0 &&
+    count('platforms') === 0 &&
+    count('campaigns') === 0 &&
+    count('media') === 0 &&
+    count('logs') === 0,
+);
+check('the uploaded file was erased from storage too', !r2Exists());
+check(
+  'the session is dead and the credentials no longer log in',
+  (await anon.req('GET', '/api/auth/me', { cookie: danaSession })).status === 401 &&
+    (await new Client().login(danaEmail, CHANGED_PW)).status === 401,
+);
+check(
+  'other users are untouched',
+  (await alice.req('GET', '/api/auth/me')).status === 200 &&
+    (await alice.req('GET', '/api/campaigns?limit=1')).json.campaigns.length === 1,
 );
 
 console.log(`\n${passed} passed, ${failed} failed`);
