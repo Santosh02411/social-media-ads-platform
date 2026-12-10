@@ -12,3 +12,5 @@ ENCRYPTION_KEY=replace-with-base64-32-bytes
 # GOOGLE_ADS_DEVELOPER_TOKEN=
 # TIKTOK_APP_ID=
 # TIKTOK_APP_SECRET=
+# EMAIL_API_KEY=          # password reset + email confirmation (Resend-compatible)
+# EMAIL_FROM="Ads SaaS <noreply@your-domain.com>"
