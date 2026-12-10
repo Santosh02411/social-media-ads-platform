@@ -233,3 +233,15 @@ export const adCopySchema = z.object({
 
 export type CreateCampaignInput = z.infer<typeof campaignCreateSchema>;
 export type UpdateCampaignInput = z.infer<typeof campaignUpdateSchema>;
+
+/* ---------- account ---------- */
+
+export const forgotPasswordSchema = z.object({ email });
+export const resetPasswordSchema = z.object({ token: z.string().min(20).max(200), password: passwordSchema });
+export const verifyEmailSchema = z.object({ token: z.string().min(20).max(200) });
+export const profileSchema = z.object({ name: z.string().trim().min(1, 'Enter your name').max(100) });
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password').max(256),
+  newPassword: passwordSchema,
+});
+export const deleteAccountSchema = z.object({ password: z.string().min(1, 'Enter your password').max(256) });
