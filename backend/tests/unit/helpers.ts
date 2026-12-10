@@ -1,20 +1,28 @@
 import type { Env } from '../../src/types';
 
-/** Minimal in-memory KV (the subset of KVNamespace the app uses). */
+/** Minimal in-memory KV (the subset of KVNamespace the app uses), remembering each key's TTL. */
 export function fakeKv() {
   const store = new Map<string, string>();
+  const ttls = new Map<string, number | undefined>();
   const kv = {
     store,
+    ttls,
     async get(key: string, type?: string) {
       const value = store.get(key);
       if (value === undefined) return null;
       return type === 'json' ? JSON.parse(value) : value;
     },
-    async put(key: string, value: string) {
+    async put(key: string, value: string, options?: { expirationTtl?: number }) {
       store.set(key, value);
+      ttls.set(key, options?.expirationTtl);
     },
     async delete(key: string) {
       store.delete(key);
+      ttls.delete(key);
+    },
+    async list({ prefix = '' }: { prefix?: string; cursor?: string } = {}) {
+      const keys = [...store.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name }));
+      return { keys, list_complete: true as const };
     },
   };
   return kv as typeof kv & KVNamespace;
