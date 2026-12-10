@@ -37,8 +37,13 @@
 - Create a Marketing API app, get it approved, set the redirect URI to `{PUBLIC_API_URL}/api/oauth/callback/tiktok`.
 - Video ads need a video in the media library; TikTok downloads it from a signed URL, so `PUBLIC_API_URL` must be reachable from the internet.
 
+**Email (password reset and confirmation)**
+- The app calls a Resend-compatible API (`POST {base}/emails`, `Authorization: Bearer <key>`, JSON with `from`, `to`, `subject`, `text`, `html`). Create an API key at your provider and set `EMAIL_API_KEY`; set `EMAIL_FROM` to a sender on a **domain you have verified** with them (otherwise mail is rejected or lands in spam).
+- With both set, sign-up sends a confirmation link, "Forgot password?" appears on the login page, and publishing requires a confirmed address. Without them none of that is shown and nobody is locked out.
+- Verified against the local mock only, never against a real provider.
+
 **Server**
-- `wrangler secret put` for `JWT_SECRET`, `ENCRYPTION_KEY`, `ANTHROPIC_API_KEY`, `META_APP_ID`, `META_APP_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ADS_DEVELOPER_TOKEN`, `TIKTOK_APP_ID`, `TIKTOK_APP_SECRET`. Only the ones you use are needed; a feature switches on when its secrets exist.
+- `wrangler secret put` for `JWT_SECRET`, `ENCRYPTION_KEY`, `ANTHROPIC_API_KEY`, `EMAIL_API_KEY`, `EMAIL_FROM`, `META_APP_ID`, `META_APP_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ADS_DEVELOPER_TOKEN`, `TIKTOK_APP_ID`, `TIKTOK_APP_SECRET`. Only the ones you use are needed; a feature switches on when its secrets exist.
 - Set `ENVIRONMENT=production`, `ALLOWED_ORIGINS`, `FRONTEND_URL`, `PUBLIC_API_URL` (see `wrangler.toml`).
 - Create the queue (`wrangler queues create campaign-jobs`); the 6-hourly metrics sync uses the cron trigger.
 - **Start with a small daily budget and paused ads on a test account.**
@@ -48,6 +53,7 @@
 - Objectives: traffic and awareness. Conversion/lead campaigns need pixels or lead forms that this app does not manage yet.
 - Meta ads use one image (no video, carousel or catalog). Google is Search with a responsive search ad (keywords required). TikTok is a single in-feed video.
 - Budgets are in each ad account's currency; the dashboard warns when currencies are mixed rather than converting.
-- Edits to a campaign after publishing change the local record only; the live ads on the platforms are not modified.
+- Edits to a campaign after publishing change the local record only; the live ads on the platforms are not modified (the edit page says so).
+- A campaign becomes "completed" a day after its end date (daily cron) and then can no longer be activated or published again.
 - Targeting is country, age range and (Google) keywords. 25 countries are supported.
 - Metrics sync every 6 hours and on demand; platforms may revise recent days' numbers.
