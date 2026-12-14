@@ -23,7 +23,8 @@ import {
 import { useConfirm, usePrompt } from '@/components/ConfirmProvider'
 import { EmptyState, ErrorState, SkeletonList } from '@/components/states'
 import { PLATFORM_LABELS } from '@/lib/format'
-import type { Campaign, CampaignPlatform } from '@/types'
+import { STATUS_STYLES, campaignBadge, platformBadge } from '@/lib/campaignUi'
+import type { Campaign } from '@/types'
 
 const PAGE_SIZE = 10
 
@@ -34,22 +35,6 @@ const SORTS: { value: string; label: string; sort: string; order: 'asc' | 'desc'
   { value: 'budget', label: 'Budget: high to low', sort: 'budget', order: 'desc' },
   { value: 'updated', label: 'Recently updated', sort: 'updated_at', order: 'desc' },
 ]
-
-const STATUS_STYLES: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-800',
-  publishing: 'bg-blue-100 text-blue-800',
-  active: 'bg-green-100 text-green-800',
-  paused: 'bg-yellow-100 text-yellow-800',
-  completed: 'bg-blue-100 text-blue-800',
-}
-
-const PLATFORM_STATUS: Record<CampaignPlatform['status'], { label: string; style: string }> = {
-  pending: { label: 'queued', style: 'bg-gray-100 text-gray-700' },
-  processing: { label: 'publishing…', style: 'bg-blue-100 text-blue-800' },
-  retrying: { label: 'retrying…', style: 'bg-yellow-100 text-yellow-800' },
-  success: { label: 'created', style: 'bg-green-100 text-green-800' },
-  failed: { label: 'failed', style: 'bg-red-100 text-red-800' },
-}
 
 export default function CampaignsPage() {
   const confirm = useConfirm()
@@ -205,15 +190,18 @@ export default function CampaignsPage() {
                   <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
                     <div className="min-w-0">
                       <div className="flex items-center gap-3">
-                        <h2 className="text-lg font-semibold text-gray-900 truncate">{c.title}</h2>
+                        <h2 className="text-lg font-semibold text-gray-900 truncate">
+                          <Link
+                            href={`/campaigns/${c.id}`}
+                            className="hover:text-primary-700 hover:underline"
+                          >
+                            {c.title}
+                          </Link>
+                        </h2>
                         <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${c.pending_status ? STATUS_STYLES.publishing : STATUS_STYLES[c.status] || STATUS_STYLES.draft}`}
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${campaignBadge(c).style}`}
                         >
-                          {c.pending_status === 'active'
-                            ? 'activating…'
-                            : c.pending_status === 'paused'
-                              ? 'pausing…'
-                              : c.status}
+                          {campaignBadge(c).label}
                         </span>
                       </div>
                       <p className="mt-1 text-sm text-gray-600">
@@ -270,11 +258,7 @@ export default function CampaignsPage() {
                     <div className="mt-4 border-t border-gray-100 pt-4">
                       <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
                         {platforms.map((p) => {
-                          // "pending" on a draft just means it has not been published yet
-                          const state =
-                            p.status === 'pending' && c.status !== 'publishing'
-                              ? { label: 'not published yet', style: 'bg-gray-100 text-gray-600' }
-                              : PLATFORM_STATUS[p.status] || PLATFORM_STATUS.pending
+                          const state = platformBadge(p.status, c.status)
                           return (
                             <li key={p.id} className="text-sm">
                               <div className="flex items-center gap-2">
