@@ -12,9 +12,10 @@ import {
   HomeIcon,
   MegaphoneIcon,
   PhotoIcon,
+  UserCircleIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline'
-import { useLogout, useMe } from '@/lib/hooks'
+import { useCapabilities, useLogout, useMe, useResendVerification } from '@/lib/hooks'
 import { FullPageSpinner } from './states'
 
 const NAVIGATION = [
@@ -28,7 +29,51 @@ const NAVIGATION = [
   { name: 'Media', href: '/media', icon: PhotoIcon, match: (p: string) => p === '/media' },
   { name: 'Integrations', href: '/integrations', icon: CogIcon, match: (p: string) => p === '/integrations' },
   { name: 'Status', href: '/status', icon: ChartBarIcon, match: (p: string) => p === '/status' },
+  {
+    name: 'Settings',
+    href: '/settings',
+    icon: UserCircleIcon,
+    match: (p: string) => p.startsWith('/settings'),
+  },
 ]
+
+/** Shown until the address is confirmed, when the server requires that before publishing. */
+function VerifyEmailBanner({ email, sandboxInbox }: { email: string; sandboxInbox?: string | null }) {
+  const resend = useResendVerification()
+  return (
+    <div
+      role="region"
+      aria-label="Email confirmation"
+      className="border-b border-yellow-200 bg-yellow-50 px-4 py-3 sm:px-6 lg:px-8"
+    >
+      <p className="text-sm text-yellow-900">
+        <strong>Confirm your email to publish ads.</strong> We sent a link to {email}.{' '}
+        <button
+          type="button"
+          className="font-medium underline disabled:opacity-50"
+          disabled={resend.isPending}
+          onClick={() => resend.mutate()}
+        >
+          {resend.isPending ? 'Sending…' : 'Send it again'}
+        </button>
+        {sandboxInbox && (
+          <>
+            {' '}
+            <a
+              href={sandboxInbox}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium underline"
+            >
+              Open the sandbox inbox
+            </a>{' '}
+            to read it.
+          </>
+        )}
+      </p>
+    </div>
+  )
+}
 
 function SidebarContent({
   email,
@@ -71,9 +116,14 @@ function SidebarContent({
         </nav>
       </div>
       <div className="flex-shrink-0 border-t border-gray-200 p-4">
-        <p className="truncate text-sm font-medium text-gray-700" title={email}>
+        <Link
+          href="/settings"
+          onClick={onNavigate}
+          className="block truncate text-sm font-medium text-gray-700 hover:text-gray-900"
+          title={email}
+        >
           {email}
-        </p>
+        </Link>
         <button
           type="button"
           onClick={onSignOut}
@@ -96,6 +146,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const pathname = usePathname()
   const [menuOpen, setMenuOpen] = useState(false)
   const { data: user, isLoading } = useMe()
+  const capabilities = useCapabilities()
   const logout = useLogout()
 
   useEffect(() => {
@@ -153,6 +204,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </div>
 
+        {capabilities.data?.emailVerificationRequired && !user.emailVerified && (
+          <VerifyEmailBanner email={user.email} sandboxInbox={capabilities.data.sandboxInbox} />
+        )}
         <main className="flex-1">{children}</main>
       </div>
     </div>

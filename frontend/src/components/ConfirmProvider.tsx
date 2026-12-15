@@ -13,8 +13,12 @@ interface ConfirmOptions {
 interface PromptOptions {
   title: string
   label: string
+  description?: string
   defaultValue?: string
   confirmLabel?: string
+  /** "password" hides what is typed and tells the browser not to save it. */
+  type?: 'text' | 'password'
+  danger?: boolean
 }
 
 type Pending =
@@ -96,8 +100,8 @@ function DialogView({
     else if (value.trim()) onClose(value.trim())
   }
 
-  const danger = pending.kind === 'confirm' && pending.danger
-  const description = pending.kind === 'confirm' ? pending.description : undefined
+  const danger = pending.danger
+  const description = pending.description
 
   return (
     <div
