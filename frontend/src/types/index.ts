@@ -121,6 +121,37 @@ export interface Pagination {
   hasMore: boolean
 }
 
+export interface CampaignJob {
+  id: string
+  platform_id: string
+  action: 'publish' | 'set_status'
+  status: 'pending' | 'processing' | 'success' | 'failed'
+  error_message: string | null
+  retry_count: number
+  updated_at: string
+}
+
+export interface CampaignDetail {
+  campaign: Campaign
+  media: Media[]
+  jobs: CampaignJob[]
+}
+
+export interface SessionInfo {
+  id: string
+  createdAt: string
+  device: string
+  current: boolean
+}
+
+export interface Capabilities {
+  email: boolean
+  passwordReset: boolean
+  emailVerificationRequired: boolean
+  /** Sandbox only: where the mock mail provider shows what the app "sent". */
+  sandboxInbox?: string | null
+}
+
 // AI + analytics
 export interface AdCopyResult {
   headlines: string[]
