@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -8,8 +9,9 @@ import { z } from 'zod'
 import toast from 'react-hot-toast'
 import { BoltIcon } from '@heroicons/react/24/outline'
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, validatePassword } from '@/lib/auth'
-import { useLogin, useMe, useRegister } from '@/lib/hooks'
+import { useCapabilities, useLogin, useMe, useRegister } from '@/lib/hooks'
 import { FullPageSpinner } from '@/components/states'
+import { Field, SubmitButton } from '@/components/FormField'
 
 // Same rules as the API (backend/src/validation/schemas.ts), so mistakes are caught before the request
 const loginSchema = z.object({
@@ -34,49 +36,9 @@ const registerSchema = z
 type LoginValues = z.infer<typeof loginSchema>
 type RegisterValues = z.infer<typeof registerSchema>
 
-function Field({
-  id,
-  label,
-  error,
-  hint,
-  children,
-}: {
-  id: string
-  label: string
-  error?: string
-  hint?: string
-  children: React.ReactNode
-}) {
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-gray-700">
-        {label}
-      </label>
-      {children}
-      {hint && !error && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
-      {error && (
-        <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-600">
-          {error}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function SubmitButton({ pending, children }: { pending: boolean; children: React.ReactNode }) {
-  return (
-    <button
-      type="submit"
-      disabled={pending}
-      className="btn-primary w-full justify-center disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      {pending ? 'Please wait…' : children}
-    </button>
-  )
-}
-
 function LoginForm() {
   const router = useRouter()
+  const capabilities = useCapabilities()
   const login = useLogin()
   const {
     register,
@@ -120,7 +82,19 @@ function LoginForm() {
           />
         </Field>
       </div>
-      <SubmitButton pending={login.isPending}>Sign in</SubmitButton>
+      {capabilities.data?.passwordReset && (
+        <div className="text-right">
+          <Link
+            href="/forgot-password"
+            className="text-sm font-medium text-primary-600 hover:text-primary-500"
+          >
+            Forgot your password?
+          </Link>
+        </div>
+      )}
+      <SubmitButton pending={login.isPending} className="w-full">
+        Sign in
+      </SubmitButton>
     </form>
   )
 }
@@ -201,7 +175,9 @@ function RegisterForm({ onRegistered }: { onRegistered: () => void }) {
           />
         </Field>
       </div>
-      <SubmitButton pending={registerUser.isPending}>Sign up</SubmitButton>
+      <SubmitButton pending={registerUser.isPending} className="w-full">
+        Sign up
+      </SubmitButton>
     </form>
   )
 }
