@@ -12,6 +12,9 @@ import api from './api'
 import { authService, type LoginCredentials, type RegisterCredentials } from './auth'
 import type {
   AdCopyResult,
+  Capabilities,
+  CampaignDetail,
+  SessionInfo,
   AnalyticsSummary,
   Campaign,
   CreateCampaignData,
@@ -35,6 +38,8 @@ export const keys = {
   analytics: ['analytics'] as const,
   status: ['status'] as const,
   ai: ['ai', 'status'] as const,
+  sessions: ['sessions'] as const,
+  capabilities: ['capabilities'] as const,
 }
 
 /* ------------------------------------------------------------------ auth */
@@ -295,5 +300,168 @@ export function useRetryJob() {
   return useMutation({
     mutationFn: (jobId: string) => api.post(`/api/status/jobs/${jobId}/retry`),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.status }),
+  })
+}
+
+/* ------------------------------------------------------- one campaign */
+
+/** One campaign with its media and jobs. Re-polls while it is publishing or switching on/off. */
+export function useCampaign(id: string) {
+  return useQuery({
+    queryKey: [...keys.campaigns, 'detail', id],
+    queryFn: async () => (await api.get(`/api/campaigns/${id}`)).data as CampaignDetail,
+    staleTime: 0,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      const busy =
+        data &&
+        (isCampaignBusy(data.campaign) ||
+          data.jobs.some((j) => j.status === 'pending' || j.status === 'processing'))
+      return busy ? 2500 : false
+    },
+  })
+}
+
+export const useCampaignMetrics = (id: string, days: number) =>
+  useQuery({
+    queryKey: [...keys.analytics, 'campaign', id, days],
+    queryFn: async () =>
+      (await api.get(`/api/campaigns/${id}/metrics?days=${days}`)).data as AnalyticsSummary,
+    placeholderData: keepPreviousData,
+  })
+
+export function useUpdateCampaign() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: unknown }) =>
+      (await api.put(`/api/campaigns/${id}`, data)).data as { campaign: Campaign; warning?: string },
+    onSuccess: (data) => {
+      toast.success('Campaign saved')
+      if (data.warning) toast(data.warning, { duration: 9000 })
+      qc.invalidateQueries({ queryKey: keys.campaigns })
+      qc.invalidateQueries({ queryKey: keys.analytics })
+    },
+  })
+}
+
+/* ------------------------------------------------------ CSV download */
+
+/** Downloads the performance CSV (the API needs the session cookie, so a plain link will not do). */
+export async function downloadPerformanceCsv(days: number, campaignId?: string) {
+  try {
+    const response = await api.get('/api/analytics/export', {
+      params: { days, campaignId },
+      responseType: 'blob',
+    })
+    const disposition: string = response.headers['content-disposition'] || ''
+    const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? `performance-${days}d.csv`
+    const url = URL.createObjectURL(response.data as Blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast.success('CSV downloaded')
+  } catch {
+    toast.error('Could not export the data. Please try again.')
+  }
+}
+
+/* --------------------------------------------------- account and email */
+
+export const useCapabilities = () =>
+  useQuery({
+    queryKey: keys.capabilities,
+    queryFn: async () => (await api.get('/api/auth/capabilities')).data as Capabilities,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+
+export function useUpdateProfile() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (name: string) => (await api.put('/api/auth/profile', { name })).data.user,
+    onSuccess: (user) => {
+      qc.setQueryData(keys.me, user)
+      toast.success('Profile saved')
+    },
+  })
+}
+
+export function useChangePassword() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (input: { currentPassword: string; newPassword: string }) =>
+      (await api.post('/api/auth/change-password', input)).data as { signedOutElsewhere: number },
+    onSuccess: (data) => {
+      toast.success(
+        data.signedOutElsewhere > 0
+          ? `Password changed. ${data.signedOutElsewhere} other device${data.signedOutElsewhere === 1 ? ' was' : 's were'} signed out.`
+          : 'Password changed.',
+      )
+      qc.invalidateQueries({ queryKey: keys.sessions })
+    },
+  })
+}
+
+export const useSessions = () =>
+  useQuery({
+    queryKey: keys.sessions,
+    queryFn: async () => (await api.get('/api/auth/sessions')).data.sessions as SessionInfo[],
+    staleTime: 0,
+  })
+
+export function useRevokeSession() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/api/auth/sessions/${id}`),
+    onSuccess: () => {
+      toast.success('Signed out of that device')
+      qc.invalidateQueries({ queryKey: keys.sessions })
+    },
+  })
+}
+
+export function useLogoutAll() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: () => api.post('/api/auth/logout-all', {}), onSettled: () => qc.clear() })
+}
+
+export function useDeleteAccount() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (password: string) => api.delete('/api/auth/account', { data: { password } }),
+    onSuccess: () => qc.clear(),
+  })
+}
+
+export function useResendVerification() {
+  return useMutation({
+    mutationFn: async () =>
+      (await api.post('/api/auth/resend-verification', {})).data as { alreadyVerified?: boolean },
+    onSuccess: (data) =>
+      toast.success(
+        data.alreadyVerified
+          ? 'Your email is already confirmed.'
+          : 'Confirmation email sent. Check your inbox.',
+      ),
+  })
+}
+
+export const useForgotPassword = () =>
+  useMutation({ mutationFn: (email: string) => api.post('/api/auth/forgot-password', { email }) })
+
+export const useResetPassword = () =>
+  useMutation({
+    mutationFn: (input: { token: string; password: string }) => api.post('/api/auth/reset-password', input),
+  })
+
+export function useVerifyEmail() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (token: string) => api.post('/api/auth/verify-email', { token }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.me }),
   })
 }
