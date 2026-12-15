@@ -38,11 +38,11 @@
   }
 
   .btn-success {
-    @apply btn bg-success-600 text-white hover:bg-success-700 focus:ring-success-500;
+    @apply btn bg-success-700 text-white hover:bg-success-800 focus:ring-success-500;
   }
 
   .btn-warning {
-    @apply btn bg-warning-600 text-white hover:bg-warning-700 focus:ring-warning-500;
+    @apply btn bg-warning-700 text-white hover:bg-warning-800 focus:ring-warning-500;
   }
 
   .btn-danger {
