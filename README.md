@@ -9,7 +9,7 @@ git clone <this repo> && cd Ads-SaaS-Platform
 npm run dev        # installs, generates local secrets, starts the mock platforms + API + web app
 ```
 
-Open <http://localhost:3000>, sign up, click **Connect** on the Integrations page, upload an image and a video, write
+Open <http://localhost:3000>, sign up, and confirm your email (the sandbox does not send real mail: the banner links to a local inbox at <http://localhost:9100/inbox>). Then click **Connect** on the Integrations page, upload an image and a video, write
 copy with AI, and publish. The platforms and the Claude API are answered by a local mock (a yellow *Sandbox mode*
 banner says so), so nothing reaches a real ad account. `Ctrl-C` stops everything. Details of what is and is not
 verified against the real platforms: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
@@ -22,6 +22,7 @@ verified against the real platforms: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md
 | --- | --- |
 | ![Dashboard](docs/screenshots/dashboard.png) **Dashboard**: synced impressions, clicks, spend and CTR | ![Campaigns](docs/screenshots/campaigns.png) **Campaigns**: per-platform status, activate/pause |
 | ![New campaign](docs/screenshots/new-campaign.png) **New campaign**: AI-written copy, targeting, media | ![Integrations](docs/screenshots/integrations.png) **Integrations**: one-click OAuth or manual credentials |
+| ![Campaign](docs/screenshots/campaign-detail.png) **One campaign**: its own results, platforms, creative, audience | ![Settings](docs/screenshots/settings.png) **Settings**: profile, password, sessions, delete account |
 | ![Media](docs/screenshots/media.png) **Media library** | ![Mobile](docs/screenshots/campaigns-mobile.png) **Mobile** layout |
 
 ## Architecture
@@ -40,6 +41,8 @@ verified against the real platforms: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md
 - CSRF: state-changing requests must come from an allowed `Origin`
 - Platform API credentials: **AES-256-GCM encrypted** in D1, never returned to the browser
 - Passwords: bcrypt (cost 12), 8-72 chars with a letter and a number, per-account lockout and per-IP rate limits
+- Account recovery: password reset and email verification by single-use, expiring, hashed links; a reset signs out every device; no account enumeration
+- Sessions you can see and revoke, "sign out everywhere", and account deletion that erases the data
 - All request bodies validated with Zod; CORS restricted via `ALLOWED_ORIGINS`
 
 ## Features
@@ -49,7 +52,10 @@ verified against the real platforms: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md
 - **Queue-based publishing** with retries and exponential backoff. A retry resumes where it stopped, so it never creates duplicate campaigns on the platform
 - **AI ad copy** with the Claude API: headlines, descriptions and ad text that respect each platform's length limits
 - **Real performance dashboard**: impressions, clicks, spend, CTR and period-over-period change, synced from the platforms every 6 hours (or on demand). With no data it says so; nothing is invented
-- Media upload (private R2 storage, signed download links for the ad platforms), campaign duplication, job status and manual retry
+- **A page per campaign**: results, platform status with errors, creative, audience, activity; edit it, retry what failed, export its numbers as CSV (dashboard export too)
+- **Accounts**: email confirmation (required before publishing, when email is set up), password reset, change password, active sessions, delete account
+- Campaigns **finish** by themselves when their end date has passed (daily cron), and keep syncing their last two weeks
+- Media upload (private R2 storage, files checked by their real bytes, signed download links for the ad platforms), campaign duplication, job status and manual retry
 
 > Everything is tested end to end against a local mock of the platforms. It has **not** been run against live Meta/Google/TikTok accounts. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) for exactly what that means and the go-live checklist.
 
@@ -71,17 +77,18 @@ ads-saas-platform/
 │   ├── tests/*.mjs          # Integration suites (real Worker + mock platforms)
 │   └── scripts/             # Mock platform server, secrets setup, integration runner
 ├── frontend/                # Next.js application
-│   └── src/
-│       ├── app/            # App Router pages
-│       ├── components/     # Reusable UI components
-│       ├── hooks/          # Custom React hooks
-│       ├── lib/            # Utility libraries
-│       ├── types/          # TypeScript definitions
-│       └── utils/          # Helper functions
+│   ├── src/
+│   │   ├── app/             # App Router pages (login, dashboard, campaigns, integrations, media, status)
+│   │   ├── components/      # Layout shell, dialogs, empty/error states, providers
+│   │   ├── lib/             # API client, TanStack Query hooks (hooks.ts), formatting helpers
+│   │   └── types/           # TypeScript definitions
+│   └── e2e/                 # Playwright browser tests
 ├── database/
 │   └── migrations/         # D1 database migrations
 ├── docs/                   # Documentation
-└── .github/workflows/     # CI
+├── scripts/                # dev.sh (whole app in sandbox mode), ui-e2e.sh (browser tests)
+├── package.json            # repo-level shortcuts: npm run dev / check / test:all
+└── .github/workflows/      # CI
 ```
 
 ## Getting Started
@@ -170,9 +177,9 @@ curl http://localhost:8787/health
 Tests come in three layers (see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)); from the repo root:
 
 ```bash
-npm run check              # lint + format + strict types, backend AND frontend, plus 176 unit tests (seconds)
-npm run test:integration   # 184 checks against the real Worker and the mock platforms, fresh database per suite
-npm run test:browser       # 18 steps in a real browser: sign-up, OAuth, upload, AI, publish, metrics, accessibility
+npm run check              # lint + format + strict types, backend AND frontend, plus 224 unit tests (seconds)
+npm run test:integration   # 247 checks against the real Worker and the mock platforms, fresh database per suite
+npm run test:browser       # 24 steps in a real browser: sign-up, email link, OAuth, upload, AI, publish, metrics, CSV, settings, password reset, accessibility
 npm run test:all           # everything (what CI runs)
 ```
 
