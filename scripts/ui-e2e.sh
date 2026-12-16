@@ -6,7 +6,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 ( cd "$ROOT/backend" && npm run --silent setup:secrets -- --sandbox >/dev/null
-  grep -q META_GRAPH_BASE .dev.vars || npm run --silent setup:secrets -- --sandbox
   rm -rf .wrangler
   npx wrangler d1 migrations apply ads-saas-db --local >/dev/null 2>&1 )
 

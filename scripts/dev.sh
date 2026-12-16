@@ -12,7 +12,6 @@ cd "$ROOT"
 
 # Secrets (random, git-ignored) + the sandbox block, local database, frontend env
 ( cd backend && npm run --silent setup:secrets -- --sandbox
-  grep -q META_GRAPH_BASE .dev.vars || npm run --silent setup:secrets -- --sandbox
   npx wrangler d1 migrations apply ads-saas-db --local >/dev/null )
 [ -f frontend/.env.local ] || cp frontend/.env.example frontend/.env.local
 
@@ -37,6 +36,6 @@ trap cleanup INT TERM EXIT
 echo
 echo "  App:   http://localhost:3000   (sign up, then connect the sandbox platforms)"
 echo "  API:   http://localhost:8787/health"
-echo "  Mock:  http://localhost:9100/__state"
+echo "  Mock:  http://localhost:9100/__state   (mail the app sends: http://localhost:9100/inbox)"
 echo
 wait
